@@ -36,7 +36,7 @@ classifiers = [
 ]
 # The API is loopback-only, so a client always runs beside a Job Manager that
 # already needs Qt; a Qt-free client is api_client.py copied on its own.
-dependencies = ["PySide6-Essentials>=6.9,<6.12"]
+dependencies = ["PySide6-Essentials>=6.9,!=6.12.0,<6.13"]
 
 [project.optional-dependencies]
 ssh = ["paramiko"]
