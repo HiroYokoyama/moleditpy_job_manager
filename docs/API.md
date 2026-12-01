@@ -143,6 +143,8 @@ python -m job_manager.api_client log <job id> --lines 50
 python -m job_manager.api_client wait <job id> --download
 
 python -m job_manager.api_client host-status mybox
+python -m job_manager.api_client host-policy myserver
+python -m job_manager.api_client host-policy myserver --confirm <sha256>
 python -m job_manager.api_client host-ls mybox /scratch/me/run042 --depth 2
 python -m job_manager.api_client host-stat mybox /scratch/me/run042/mol.out
 python -m job_manager.api_client host-get mybox /scratch/me/run042/mol.out --into .
@@ -177,6 +179,8 @@ is not one of them, so a client can find them without this page.
 | `GET` | `/hosts/{id}/files` | List any directory on the host; `?path=`, `?depth=` |
 | `GET` | `/hosts/{id}/file` | Whether a path is there, its size and sha256; `?path=`, `?hash=0` |
 | `POST` | `/hosts/{id}/download` | Fetch files by path from anywhere on the host |
+| `GET` | `/hosts/{id}/policy` | A Job Server's policy page for agents, as text with its `sha256` |
+| `POST` | `/hosts/{id}/policy` | Confirm that page: `{"sha256": "..."}` |
 | `GET` | `/presets` | Saved presets; `?host=` narrows to one host |
 | `GET` | `/jobs` | Tracked jobs; `?state=`, `?host=`, `?name=`, `?limit=` |
 | `POST` | `/jobs` | Submit a job — see below. `202` with the new record |
@@ -311,6 +315,28 @@ waits for its cores too; nothing already running is touched.
 It is refused (`400` on submit, `409` on force) on a cluster, whose scheduler
 decides its own order; together with `after_job` or `start_after`, which ask the
 job to wait; and for a job chained behind one that has not finished.
+
+### A Job Server's policy page
+
+A Job Server's administrator may name a page of rules for scripts and AI
+agents. Such a server refuses a job submitted through this API with `428`
+(`policy_ack_required`, naming the page) until the caller has read the page and
+confirmed it; a job submitted from the Submit dialog is not asked. Read it with
+`GET /hosts/{id}/policy`:
+
+```json
+{ "enabled": true, "url": "http://myserver.local/rules/", "sha256": "3f1c...",
+  "fetched_at": 1790000000.0, "ack_hours": 24, "text": "Rules\n..." }
+```
+
+then send the same `sha256` back with `POST /hosts/{id}/policy`. A confirmation
+belongs to your account on that server and this computer, lasts `ack_hours`,
+and ends early when the page changes (`409 policy_changed` if you confirm a
+digest that is no longer current: read it again). `{"enabled": false}` means
+the server has no page, or predates the feature.
+
+The check is a reminder, not a lock: the server cannot tell whether the page
+was actually read. An agent should read the text and follow it.
 
 ### A job that finished but reads LOST
 

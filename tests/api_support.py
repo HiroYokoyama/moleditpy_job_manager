@@ -157,6 +157,10 @@ class FakeService:
         self.status_calls = getattr(self, "status_calls", []) + [(host.id, stats)]
         self._answer("status", on_done, on_error, {"stats": None, "queue": None})
 
+    def server_policy(self, host, digest, on_done, on_error, owner=None):
+        self.policy_calls = getattr(self, "policy_calls", []) + [(host.id, digest)]
+        self._answer("policy", on_done, on_error, {"enabled": False})
+
     def list_host_path(self, host, path, depth, on_done, on_error, owner=None):
         self.listed_paths = getattr(self, "listed_paths", []) + [(path, depth)]
         self._answer("files", on_done, on_error, [])

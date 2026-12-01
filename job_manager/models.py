@@ -628,6 +628,9 @@ class Job:
     #: Jobs a Job Server will start before this one while it waits; -1 when
     #: unknown or not waiting.
     server_queue_ahead: int = -1
+    #: Submitted through the Local API -- by a script or an agent, not from
+    #: the dialog. A Job Server may ask such submissions to confirm its policy.
+    submitted_via_api: bool = False
     #: Position by submission time in the saved job list; 0 before numbering.
     number: int = 0
     priority: int = 0

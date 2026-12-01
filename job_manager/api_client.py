@@ -291,6 +291,14 @@ class JobManagerClient:
         query = {} if stats else {"stats": "0"}
         return self.request("GET", self._host_path(host, "status"), query=query)
 
+    def host_policy(self, host: str) -> Dict[str, Any]:
+        """A Job Server's policy page: ``enabled``, and if so ``url``, ``text``, ``sha256``."""
+        return self.request("GET", self._host_path(host, "policy"))
+
+    def confirm_policy(self, host: str, sha256: str) -> Dict[str, Any]:
+        """Confirm the policy page read with :meth:`host_policy`, by its ``sha256``."""
+        return self.request("POST", self._host_path(host, "policy"), body={"sha256": sha256})
+
     def host_files(self, host: str, path: str, depth: int = 1) -> List[str]:
         """Names under a directory on the host; sub-directories end in ``/``."""
         reply = self.request(
@@ -512,6 +520,10 @@ def build_parser(prog: str = "moleditpy-job") -> argparse.ArgumentParser:
     status.add_argument("host")
     status.add_argument("--no-stats", action="store_true", help="Only the queue")
 
+    policy = sub.add_parser("host-policy", help="Read, or confirm, a Job Server's policy page")
+    policy.add_argument("host")
+    policy.add_argument("--confirm", metavar="SHA256", help="Confirm the page you read")
+
     host_ls = sub.add_parser("host-ls", help="List a directory on a host")
     host_ls.add_argument("host")
     host_ls.add_argument("path")
@@ -664,6 +676,16 @@ def _run(client: JobManagerClient, args: argparse.Namespace) -> int:
         _print(client.configure_queue(args.host, **changes))
     elif args.subcommand == "host-status":
         _print(client.host_status(args.host, stats=not args.no_stats))
+    elif args.subcommand == "host-policy":
+        if args.confirm:
+            _print(client.confirm_policy(args.host, args.confirm))
+        else:
+            reply = client.host_policy(args.host)
+            if raw or not reply.get("enabled"):
+                _print(reply)
+            else:
+                print(f"{reply.get('url')}\nsha256: {reply.get('sha256')}\n")
+                print(reply.get("text", ""))
     elif args.subcommand == "host-ls":
         found = client.host_files(args.host, args.path, args.depth)
         _print(found) if raw else [print(name) for name in found]

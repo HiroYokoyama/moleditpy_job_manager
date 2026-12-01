@@ -45,6 +45,7 @@ class SubmissionWorkflow:
         download_all: Optional[bool] = None,
         beside_input: Optional[bool] = None,
         download_root: Optional[str] = None,
+        via_api: bool = False,
     ) -> Job:
         """Create the job record and start the upload/submit on a worker.
 
@@ -106,6 +107,7 @@ class SubmissionWorkflow:
             remote_input=(remote_input or "").strip(),
             force_run=bool(force_run),
             priority=priority,
+            submitted_via_api=bool(via_api),
         )
         job.touch(STATE_UPLOADING)
         self.service.store.add_job(job)

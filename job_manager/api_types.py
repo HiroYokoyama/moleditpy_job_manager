@@ -78,6 +78,8 @@ ROUTES = (
     ("GET", "/hosts/{id}/files", "list any directory on the host; ?path=, ?depth="),
     ("GET", "/hosts/{id}/file", "is a path there, its size and sha256; ?path=, ?hash=0"),
     ("POST", "/hosts/{id}/download", "fetch files by path from anywhere on the host"),
+    ("GET", "/hosts/{id}/policy", "a Job Server's policy page for agents, and its sha256"),
+    ("POST", "/hosts/{id}/policy", 'confirm the policy page you read: {"sha256": ...}'),
     ("GET", "/presets", "saved presets; ?host="),
     ("GET", "/jobs", "tracked jobs; ?state=, ?host=, ?name=, ?limit="),
     ("POST", "/jobs", "submit a job: host plus command or preset, files"),

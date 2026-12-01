@@ -11,6 +11,9 @@ from urllib.parse import quote
 
 from .job_server_client.files import validate_path
 
+#: What a Job Server calls a submission made through the Local API.
+LOCAL_API_ORIGIN = "local-api"
+
 #: Server states a reload does not take in: finished, or still being uploaded
 #: by whoever is submitting it.
 IMPORT_SKIPPED_STATES = frozenset({"DONE", "FAILED", "CANCELLED", "LOST", "UPLOADING"})
@@ -514,7 +517,7 @@ class JobServerBackend:
             "after_job": after_id,
             "chain_any": job.chain_any,
         }
-        result = self.client.submit(spec, dict(zip(names, local_files)), key)
+        result = self._submit_marked(job, spec, dict(zip(names, local_files)), key)
         job.server_job_id = result["id"]
         job.server_id = self.client.server_id
         job.owner_user_id = result["owner_id"]
@@ -677,6 +680,43 @@ class JobServerBackend:
         # the job first, which for a large or running job can outlast the
         # client's timeout. Downloads verify against their own X-SHA256.
         return self.client.request("GET", f"/jobs/{job.remote_job_id}/files?digest=0")
+
+    def _submit_marked(self, job, spec, files, key):
+        """Submit, telling the server when the job came through the Local API.
+
+        A server with a policy page asks those submissions -- scripts and AI
+        agents -- to confirm the page first; jobs from the dialog are not
+        asked. The header goes on the reservation only. The client is a copy
+        kept identical to Job Server's, so it is wrapped here, not edited.
+        """
+        if getattr(job, "submitted_via_api", False) is not True:
+            return self.client.submit(spec, files, key)
+        request = self.client.request
+
+        def marked(method, path, body=None, headers=None, *args, **kwargs):
+            if method == "POST" and path == "/jobs":
+                headers = {**(headers or {}), "X-Job-Origin": LOCAL_API_ORIGIN}
+            return request(method, path, body, headers, *args, **kwargs)
+
+        self.client.request = marked
+        try:
+            return self.client.submit(spec, files, key)
+        finally:
+            del self.client.request
+
+    def policy(self):
+        """The server's policy page for agents: ``enabled``, and if so its text and sha256."""
+        from .job_server_client.client import ClientError
+
+        try:
+            return self.client.request("GET", "/policy")
+        except ClientError as exc:
+            if exc.status == 404:  # a server from before policy pages
+                return {"enabled": False}
+            raise
+
+    def acknowledge_policy(self, digest):
+        return self.client.request("POST", "/policy/ack", {"sha256": digest})
 
     def list_path(self, path, depth=1):
         from .server_files import list_path

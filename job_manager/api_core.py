@@ -16,6 +16,7 @@ the code that was already there.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import unquote
 
@@ -279,6 +280,10 @@ class JobApi:
             return self._require("GET", method, lambda: self.host_file(host_ref, query))
         if action == "download":
             return self._require("POST", method, lambda: self.host_download(host_ref, body))
+        if action == "policy":
+            if method == "POST":
+                return 200, self.host_policy(host_ref, body)
+            return self._require("GET", method, lambda: self.host_policy(host_ref, None))
         raise ApiError(404, f"Unknown host action '{action}'")
 
     @staticmethod
@@ -409,6 +414,7 @@ class JobApi:
             remote_input=remote_input,
             force_run=force_run,
             force_after_previous=force_wait,
+            via_api=True,
             **relay,
         )
         return {"job": job_payload(job, self.store)}
@@ -733,6 +739,24 @@ class JobApi:
         if skipped:
             payload["stats_skipped"] = skipped
         return payload
+
+    def host_policy(self, host_ref: str, body: Optional[Mapping[str, Any]]) -> Deferred:
+        """A Job Server's policy page (GET), or a confirmation of it (POST).
+
+        A server with a policy page refuses Local API submissions until the
+        caller has read the page and sent back its ``sha256``.
+        """
+        host = self._usable_host(host_ref)
+        if not host.is_job_server:
+            raise ApiError(409, "Only a Job Server host has a policy page")
+        digest = None
+        if body is not None:
+            digest = str(body.get("sha256", "") or "").strip().lower()
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ApiError(400, "'sha256' must be the policy's 64-digit hex digest")
+        deferred = Deferred()
+        self.service.server_policy(host, digest, deferred.set_result, deferred.set_error)
+        return deferred
 
     def host_files(self, host_ref: str, query: Mapping[str, str]) -> Deferred:
         host = self._usable_host(host_ref)

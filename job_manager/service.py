@@ -172,6 +172,7 @@ class JobService(QObject):
         download_all: Optional[bool] = None,
         beside_input: Optional[bool] = None,
         download_root: Optional[str] = None,
+        via_api: bool = False,
     ) -> Job:
         """Create the job record and start the upload/submit on a worker.
 
@@ -210,6 +211,7 @@ class JobService(QObject):
             download_all=download_all,
             beside_input=beside_input,
             download_root=download_root,
+            via_api=via_api,
         )
 
     @staticmethod
@@ -913,6 +915,17 @@ class JobService(QObject):
                 return report
             finally:
                 transport.close()
+
+        run_async(self.pool, work, on_success=on_done, on_error=on_error, owner=owner)
+
+    def server_policy(self, host: HostProfile, digest, on_done, on_error, owner=None) -> None:
+        """Read a Job Server's policy page, or confirm ``digest`` of it."""
+
+        def work() -> dict:
+            from .server_backend import backend_for
+
+            backend = backend_for(host)
+            return backend.policy() if digest is None else backend.acknowledge_policy(digest)
 
         run_async(self.pool, work, on_success=on_done, on_error=on_error, owner=owner)
 
