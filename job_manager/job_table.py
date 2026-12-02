@@ -59,6 +59,7 @@ COLUMNS = (
     "Submitted",
     "Updated",
     "Priority",
+    "Note",
 )
 
 
@@ -212,6 +213,10 @@ class JobTableModel(QAbstractTableModel):
                 return job.name
             if column == "Priority":
                 return job.priority
+            if column == "Note":
+                # One line in the table; the whole note is the tooltip.
+                lines = job.note.strip().splitlines()
+                return lines[0] if lines else ""
             if column == "Host":
                 return job.host_name
             if column == "Queue ID":
@@ -238,6 +243,8 @@ class JobTableModel(QAbstractTableModel):
                 return format_stamp(job.submitted_at)
             if column == "Updated":
                 return format_stamp(job.updated_at)
+        elif role == Qt.ItemDataRole.ToolTipRole and COLUMNS[index.column()] == "Note":
+            return job.note.strip() or None
         elif role == Qt.ItemDataRole.UserRole:
             # The raw value behind the formatted text, so sorting is numeric
             # ("10m" vs "2m") rather than string order.

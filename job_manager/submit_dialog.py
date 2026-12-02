@@ -37,6 +37,7 @@ from .input_files_panel import InputFilesPanel
 from .input_names import primary_first
 from .input_names import check_input_name, check_upload_names
 from .models import (
+    NOTE_MAX,
     SCHEDULER_SHELL,
     SCHEDULER_WINDOWS,
     HostProfile,
@@ -320,9 +321,17 @@ class SubmitDialog(QDialog):
         preset_layout.addWidget(self.btn_save_preset)
         preset_layout.addWidget(self.btn_delete_preset)
         self.txt_job_name = QLineEdit()
+        self.txt_note = QLineEdit()
+        self.txt_note.setMaxLength(NOTE_MAX)
+        self.txt_note.setPlaceholderText("Optional free text kept with the job")
+        self.txt_note.setToolTip(
+            "Kept with the job and shown in its details. A Job Server also shows it in its "
+            "lists and shared queue, to everyone signed in there."
+        )
         top.addRow("Host", self.cmb_host)
         top.addRow("Preset", preset_row)
         top.addRow("Job name", self.txt_job_name)
+        top.addRow("Note", self.txt_note)
         layout.addLayout(top)
 
         # Short title: a group box is at least as wide as its title, and a long
@@ -1018,7 +1027,7 @@ class SubmitDialog(QDialog):
     #: Said wherever the star is used while Settings does not open on it.
     STAR_NEEDS_SETTING = (
         "New submissions open on it only when Settings > Submit > "
-        "\"New submission starts from\" is set to the host's default preset."
+        '"New submission starts from" is set to the host\'s default preset.'
     )
 
     def _star_in_use(self) -> bool:
@@ -1829,6 +1838,7 @@ class SubmitDialog(QDialog):
             upload_files=upload_files,
             force_run=self.force_requested(),
             force_after_previous=self.force_wait_requested(),
+            note=self.txt_note.text(),
             **self._download_choices(),
         )
         self._remember(host, preset)
@@ -1876,6 +1886,7 @@ class SubmitDialog(QDialog):
                 chain_any=self.chain_any_requested(),
                 force_run=self.force_requested(),
                 force_after_previous=self.force_wait_requested(),
+                note=self.txt_note.text(),
                 **self._download_choices(),
             )
         self._remember(host, preset)
