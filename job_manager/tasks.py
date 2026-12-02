@@ -32,10 +32,28 @@ class _SignalRunnable(QRunnable):
         self.signals = signal_type(QCoreApplication.instance())
         self._started = False
 
-    def __del__(self):
+    def _release_signals(self) -> None:
         signals = getattr(self, "signals", None)
         if signals is not None and isValid(signals):
             signals.deleteLater()
+
+    def _run_then_release(self) -> None:
+        """The thread entry: the work, then the sender's deletion queued at once.
+
+        Waiting for this wrapper to be collected was not enough: PySide now and
+        then keeps a reference to a finished, auto-deleted runnable that it
+        never drops, and its sender then lived on for the rest of the session.
+        The deletion is posted after the answer, so queued deliveries arrive
+        first, and it still happens on the GUI thread.
+        """
+        try:
+            self.run_sync()
+        finally:
+            self._release_signals()
+
+    def __del__(self):
+        # A task cleared from the pool before it started never ran the above.
+        self._release_signals()
 
 
 class BackgroundTask(_SignalRunnable):
@@ -51,7 +69,7 @@ class BackgroundTask(_SignalRunnable):
         self.quiet = bool(quiet)
 
     def run(self) -> None:  # pragma: no cover - thread entry; body tested via run_sync
-        self.run_sync()
+        self._run_then_release()
 
     def run_sync(self) -> Any:
         """Execute inline. Returns the result, or None if it raised."""

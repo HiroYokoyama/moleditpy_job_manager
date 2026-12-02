@@ -48,7 +48,7 @@ class _PollTask(_SignalRunnable):
         self.transport_factory = transport_factory
 
     def run(self) -> None:  # pragma: no cover - exercised via run_sync in tests
-        self.run_sync()
+        self._run_then_release()
 
     def run_sync(self) -> None:
         """The body, callable directly so tests need no thread pool."""
