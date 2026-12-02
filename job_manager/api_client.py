@@ -258,6 +258,10 @@ class JobManagerClient:
         """Set a waiting helper-queue job's priority (-1000 to 1000; higher runs first)."""
         return self.request("POST", f"jobs/{job_id}/priority", body={"priority": priority})
 
+    def set_note(self, job_id: str, note: str) -> Dict[str, Any]:
+        """Replace a job's note (up to 2000 characters; "" clears it), in any state."""
+        return self.request("POST", f"jobs/{job_id}/note", body={"note": note})
+
     def hold(self, job_id: str) -> Dict[str, Any]:
         """Hold a waiting helper job without changing its dependencies."""
         return self.request("POST", f"jobs/{job_id}/hold", body={})
@@ -409,6 +413,9 @@ def build_parser(prog: str = "moleditpy-job") -> argparse.ArgumentParser:
     submit.add_argument("--command", default="", help="Command line, e.g. 'prog {input}'")
     submit.add_argument("--preset", default="", help="A saved preset on that host")
     submit.add_argument("--name", default="", help="Job name (default: the input's)")
+    submit.add_argument(
+        "--note", default="", help="Free text kept with the job; a Job Server shows it too"
+    )
     submit.add_argument("--queue", default="")
     submit.add_argument(
         "--priority",
@@ -496,6 +503,10 @@ def build_parser(prog: str = "moleditpy-job") -> argparse.ArgumentParser:
     priority.add_argument("job_id")
     priority.add_argument("priority", type=int)
 
+    note = sub.add_parser("note", help='Replace a job\'s note ("" clears it)')
+    note.add_argument("job_id")
+    note.add_argument("text")
+
     recheck = sub.add_parser("recheck", help="Look again at a LOST job")
     recheck.add_argument("job_id")
 
@@ -537,6 +548,7 @@ def _submit_fields(args: argparse.Namespace) -> Dict[str, Any]:
         "command",
         "preset",
         "name",
+        "note",
         "queue",
         "account",
         "walltime",
@@ -646,6 +658,12 @@ def _run(client: JobManagerClient, args: argparse.Namespace) -> int:
         _print(getattr(client, args.subcommand)(args.job_id))
     elif args.subcommand == "priority":
         _print(client.set_priority(args.job_id, args.priority))
+    elif args.subcommand == "note":
+        reply = client.set_note(args.job_id, args.text)
+        if raw:
+            _print(reply)
+        else:
+            print(_job_line(reply.get("job", {})))
     elif args.subcommand == "recheck":
         reply = client.recheck(args.job_id)
         if raw:

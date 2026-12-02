@@ -32,6 +32,7 @@ from .models import (
     Job,
     SubmitPreset,
     sanitize_name,
+    validate_note,
     validate_priority,
 )
 from .poller import JobPoller
@@ -172,6 +173,7 @@ class JobService(QObject):
         download_all: Optional[bool] = None,
         beside_input: Optional[bool] = None,
         download_root: Optional[str] = None,
+        note: str = "",
     ) -> Job:
         """Create the job record and start the upload/submit on a worker.
 
@@ -210,6 +212,7 @@ class JobService(QObject):
             download_all=download_all,
             beside_input=beside_input,
             download_root=download_root,
+            note=note,
         )
 
     @staticmethod
@@ -703,6 +706,45 @@ class JobService(QObject):
             if on_done is not None:
                 on_done(job, updated)
 
+        run_async(self.pool, work, on_success=done, on_error=fail, owner=owner)
+
+    def set_note(self, job: Job, note: str, on_done=None, on_error=None, owner=None) -> None:
+        """Replace a job's note, here and, for a Job Server job, on the server too.
+
+        Any state: a note is only read by people. A Job Server job keeps the
+        old note here if the server refuses, so the two never disagree.
+        """
+        fail = on_error or self.error.emit
+        try:
+            note = validate_note(note)
+        except ValueError as exc:
+            fail(str(exc))
+            return
+        host = self.store.hosts.get(job.host_id)
+        remote = bool(host is not None and host.is_job_server and job.server_job_id)
+
+        def work():
+            if remote:
+                from .server_backend import backend_for
+
+                backend_for(host).set_note(job, note)
+            return True
+
+        def done(_):
+            if self.store.jobs.get(job.id) is not job:
+                fail("The job list changed while setting the note")
+                return
+            job.note = note
+            job.touch()
+            self.store.save_jobs()
+            self.job_updated.emit(job.id)
+            self.message.emit(f"{'Set' if note else 'Cleared'} the note of {job.name}")
+            if on_done is not None:
+                on_done(job)
+
+        if not remote:
+            done(True)
+            return
         run_async(self.pool, work, on_success=done, on_error=fail, owner=owner)
 
     def hold_refusal(self, job: Job, held: bool = True) -> str:

@@ -136,6 +136,13 @@ class FakeService:
                 job.priority = priority
             on_done(job, updated)
 
+    def set_note(self, job, note, on_done=None, on_error=None, owner=None):
+        if self.fail_with:
+            on_error(self.fail_with)
+        else:
+            job.note = note
+            on_done(job)
+
     def force_run(self, job, on_done=None, on_error=None, owner=None):
         self.forced = getattr(self, "forced", []) + [job.id]
         if self.fail_with:

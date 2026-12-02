@@ -166,6 +166,12 @@ def create_job_actions(parent, callbacks):
             "Change a waiting job's priority. Higher numbers run first.",
         ),
         (
+            "note",
+            "Edit Note...",
+            callbacks["_note_selected"],
+            "Free text kept with the job; a Job Server shows it too.",
+        ),
+        (
             "recheck",
             RECHECK_ACTION_TEXT,
             callbacks["_recheck_selected"],
@@ -193,6 +199,7 @@ def create_job_actions(parent, callbacks):
             "tail_file",
             "ssh_job_terminal",
             "details",
+            "note",
             None,
             "resubmit",
             "force",

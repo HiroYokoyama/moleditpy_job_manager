@@ -87,6 +87,7 @@ EXPORT_COLUMNS = (
     "downloaded",
     "command",
     "last_error",
+    "note",
 )
 
 DEFAULT_POLL_INTERVAL = 120
@@ -1106,6 +1107,7 @@ class JobStore:
                         "yes" if job.downloaded else "no",
                         csv_safe((job.command or "").replace("\n", " ").strip()),
                         csv_safe((job.last_error or "").replace("\n", " ").strip()),
+                        csv_safe((job.note or "").replace("\n", " ").strip()),
                     ]
                 )
 

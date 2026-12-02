@@ -34,7 +34,7 @@ FIRST_POLL_SECONDS = 5.0
 
 class _WorkerSignals(QObject):
     # host_id, {job_id: state}, {job_id: rc}, {job_id: message}
-    finished = Signal(str, dict, dict, dict, dict)
+    finished = Signal(str, dict, dict, dict, dict, dict)
     failed = Signal(str, str)  # host_id, message
 
 
@@ -48,11 +48,12 @@ class _PollTask(_SignalRunnable):
         self.transport_factory = transport_factory
 
     def run(self) -> None:  # pragma: no cover - exercised via run_sync in tests
-        self.run_sync()
+        self._run_then_release()
 
     def run_sync(self) -> None:
         """The body, callable directly so tests need no thread pool."""
         transport = None
+        notes_before = {job.id: job.note for job in self.jobs}
         try:
             if self.host.is_job_server:
                 from .server_backend import backend_for
@@ -86,7 +87,10 @@ class _PollTask(_SignalRunnable):
         exit_codes = {job.id: job.rc for job in self.jobs if job.rc is not None}
         errors = {job.id: job.last_error for job in self.jobs if job.last_error}
         positions = {job.id: job.server_queue_ahead for job in self.jobs}
-        self.signals.finished.emit(self.host.id, updates, exit_codes, errors, positions)
+        # Only notes the server changed: an unchanged copy must not undo an
+        # edit made here while the poll was out.
+        notes = {job.id: job.note for job in self.jobs if job.note != notes_before.get(job.id)}
+        self.signals.finished.emit(self.host.id, updates, exit_codes, errors, positions, notes)
 
 
 class JobPoller(QObject):
@@ -277,6 +281,7 @@ class JobPoller(QObject):
         exit_codes: Optional[dict] = None,
         errors: Optional[dict] = None,
         positions: Optional[dict] = None,
+        notes: Optional[dict] = None,
     ) -> None:
         if self._shutting_down:
             return
@@ -314,6 +319,11 @@ class JobPoller(QObject):
             job = self.store.jobs.get(job_id)
             if job is not None and job.rc != code:
                 job.rc = code
+                recorded = True
+        for job_id, note in (notes or {}).items():
+            job = self.store.jobs.get(job_id)
+            if job is not None and job_id in live and job.note != note:
+                job.note = note
                 recorded = True
         for job_id, message in (errors or {}).items():
             job = self.store.jobs.get(job_id)

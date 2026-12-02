@@ -213,6 +213,7 @@ class JobsDialog(QDialog):
             "_convert_job_list": self._convert_job_list,
             "_force_selected": self._force_selected,
             "_priority_selected": self._priority_selected,
+            "_note_selected": self._note_selected,
             "_hold_selected": self._hold_selected,
             "_release_selected": self._release_selected,
             "_load_archive": self._load_archive,
@@ -350,7 +351,7 @@ class JobsDialog(QDialog):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         # Stretching Name consumed only the space left by the other columns,
         # so it collapsed to an ellipsis in a narrow monitor.
-        for column, width in enumerate((50, 180, 100, 75, 90, 90, 85, 115, 115)):
+        for column, width in enumerate((50, 180, 100, 75, 90, 90, 85, 115, 115, 60, 200)):
             header.resizeSection(column, width)
         self.table.setItemDelegateForColumn(COLUMNS.index("State"), _StateColorDelegate(self.table))
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._update_actions())
@@ -547,6 +548,7 @@ class JobsDialog(QDialog):
             "clear": not archived,
             "force": bool(live and job and not self.service.force_refusal(job)),
             "priority": bool(live and job and not self.service.priority_refusal(job)),
+            "note": bool(live and job),
             "hold": bool(live and job and not self.service.hold_refusal(job, True)),
             "release": bool(live and job and not self.service.hold_refusal(job, False)),
             "recheck": bool(live and job and job.state == STATE_LOST),
@@ -698,7 +700,7 @@ class JobsDialog(QDialog):
             )
             if confirm != QMessageBox.StandardButton.Yes:
                 return
-        self.open_submit_dialog(
+        dialog = self.open_submit_dialog(
             files=list(job.input_files),
             name=job.name,
             host_id=job.host_id,
@@ -708,6 +710,8 @@ class JobsDialog(QDialog):
             remote_dir=job.remote_dir if job.remote_dir_provided else "",
             remote_input=job.remote_input,
         )
+        if dialog is not None:
+            dialog.txt_note.setText(job.note)
 
     def open_file_browser(self) -> None:
         """Choose a host, and browse every file under its remote root."""
@@ -864,6 +868,32 @@ class JobsDialog(QDialog):
 
     def _release_selected(self) -> None:
         self._hold_selected(False)
+
+    def _note_selected(self) -> None:
+        from .models import NOTE_MAX
+
+        job = self.selected_job()
+        if job is None:
+            return
+        host = self.service.store.hosts.get(job.host_id)
+        shared = bool(host is not None and host.is_job_server and job.server_job_id)
+        if shared and not self._has_credentials(job):
+            return
+        text, accepted = QInputDialog.getMultiLineText(
+            self,
+            "Job Note",
+            "Free text kept with this job"
+            + (", also shown on the Job Server to everyone signed in there:" if shared else ":"),
+            job.note,
+        )
+        if not accepted or text == job.note:
+            return
+        if len(text) > NOTE_MAX:
+            QMessageBox.warning(self, "Job Note", f"A note can be at most {NOTE_MAX} characters.")
+            return
+        # No owner: done() only updates the store, and a window closed meanwhile
+        # must not leave the server's new note unrecorded here.
+        self.service.set_note(job, text)
 
     def _priority_selected(self) -> None:
         from .models import MAX_PRIORITY, MIN_PRIORITY
@@ -1218,6 +1248,7 @@ class JobsDialog(QDialog):
             ("Scheduler", job.scheduler),
             ("Queue id", job.remote_job_id),
             ("Priority", job.priority),
+            ("Note", job.note),
             ("Last error", job.last_error),
             ("", ""),
             ("", "--- scheduling ---"),

@@ -257,6 +257,8 @@ class JobApi:
             return self._require("POST", method, lambda: self.hold(job_id, action == "hold"))
         if action == "priority":
             return self._require("POST", method, lambda: self.priority(job_id, body))
+        if action == "note":
+            return self._require("POST", method, lambda: self.note(job_id, body))
         if action == "recheck":
             return self._require("POST", method, lambda: self.recheck(job_id))
         raise ApiError(404, f"Unknown job action '{action}'")
@@ -309,6 +311,7 @@ class JobApi:
                     "command",
                     "preset",
                     "name",
+                    "note",
                     "files",
                     "remote_dir",
                     "remote_input",
@@ -396,6 +399,12 @@ class JobApi:
                     f"only be chained behind one on the same host.",
                 )
         relay = ApiInputs(self.store)._relay(host, body)
+        from .models import validate_note
+
+        try:
+            note = validate_note(body.get("note"))
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
         job = self.service.submit(
             host,
             preset,
@@ -409,6 +418,7 @@ class JobApi:
             remote_input=remote_input,
             force_run=force_run,
             force_after_previous=force_wait,
+            note=note,
             **relay,
         )
         return {"job": job_payload(job, self.store)}
@@ -596,6 +606,26 @@ class JobApi:
                 deferred.set_error("The job is no longer waiting in the queue", 409)
 
         self.service.set_priority(job, value, on_done=done, on_error=deferred.set_error)
+        return deferred
+
+    def note(self, job_id: str, body: Mapping[str, Any]) -> Deferred:
+        """Replace a job's note, in any state; a Job Server job's on the server too."""
+        from .models import validate_note
+
+        if "note" not in body:
+            raise ApiError(400, "Give 'note': the new text, or \"\" to clear it")
+        try:
+            value = validate_note(body.get("note"))
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
+        job = self._job(job_id)
+        deferred = Deferred()
+        self.service.set_note(
+            job,
+            value,
+            on_done=lambda current: deferred.set_result({"job": job_payload(current, self.store)}),
+            on_error=deferred.set_error,
+        )
         return deferred
 
     def recheck(self, job_id: str) -> Deferred:
