@@ -119,6 +119,8 @@ def test_poll_takes_the_servers_note_and_keeps_ours_for_an_older_server():
 
 
 def test_a_note_for_a_job_gone_from_the_server_says_so():
+    # The optional Job Server client needs cryptography; one CI job installs only pytest.
+    pytest.importorskip("cryptography")
     from job_manager.job_server_client.client import ClientError
 
     client = _ServerClient({}, fail=ClientError(404, {"message": "Job not found"}))
