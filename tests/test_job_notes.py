@@ -83,3 +83,60 @@ def test_client_and_cli_send_the_note():
     assert _submit_fields(args)["note"] == "about 2 h"
     args = build_parser().parse_args(["note", "job1", ""])
     assert (args.subcommand, args.job_id, args.text) == ("note", "job1", "")
+
+
+class _ServerClient:
+    def __init__(self, records, features=("job_notes",), fail=None):
+        self.records, self.features, self.fail = records, list(features), fail
+
+    def request(self, method, path, body=None):
+        if path == "/capabilities":
+            return {"features": self.features, "execution_os": "linux"}
+        if method == "POST":
+            raise self.fail
+        if path.startswith("/jobs?"):
+            return list(self.records.values())
+        return self.records[path.rsplit("/", 1)[1]]
+
+
+def _backend(client):
+    from job_manager.server_backend import JobServerBackend
+
+    backend = object.__new__(JobServerBackend)
+    backend.client = client
+    return backend
+
+
+def test_poll_takes_the_servers_note_and_keeps_ours_for_an_older_server():
+    changed = Job(id="a", remote_job_id="s1", state="PENDING", note="old")
+    older = Job(id="b", remote_job_id="s2", state="PENDING", note="kept")
+    records = {
+        "s1": {"id": "s1", "state": "PENDING", "exit_code": None, "spec": {"note": "edited there"}},
+        "s2": {"id": "s2", "state": "PENDING", "exit_code": None, "spec": {}},
+    }
+    _backend(_ServerClient(records)).poll([changed, older])
+    assert (changed.note, older.note) == ("edited there", "kept")
+
+
+def test_a_note_for_a_job_gone_from_the_server_says_so():
+    from job_manager.job_server_client.client import ClientError
+
+    client = _ServerClient({}, fail=ClientError(404, {"message": "Job not found"}))
+    with pytest.raises(ValueError, match="no longer exists"):
+        _backend(client).set_note(Job(remote_job_id="s1"), "x")
+    client.features = []
+    with pytest.raises(ValueError, match="does not accept notes"):
+        _backend(client).set_note(Job(remote_job_id="s1"), "x")
+
+
+def test_csv_export_includes_the_note(tmp_path):
+    import csv
+
+    from job_manager.store import JobStore
+
+    store = JobStore(str(tmp_path))
+    store.add_job(Job(name="example", note="line one\nline two"))
+    path = tmp_path / "jobs.csv"
+    store.export_jobs_csv(str(path))
+    rows = list(csv.DictReader(path.open(encoding="utf-8")))
+    assert rows[0]["note"] == "line one line two"

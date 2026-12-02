@@ -375,7 +375,7 @@ somebody's input by accident is worse than an error.
 | `relay_source_dir`, `relay_filenames` | Copy named relative files from a directory on the same host at job start; use `after_job` if its producer is running. Unsupported on Job Server hosts |
 | `after_job` | Chain behind this job id, on the same host |
 | `chain_any` | Chain on the predecessor *ending*, not on it succeeding |
-| `note` | Free text kept with the job, up to 2000 characters. A Job Server (1.8 or later) receives it too and shows it in its job lists and shared queue, to everyone signed in there; an older one refuses a job with a note |
+| `note` | Free text kept with the job, up to 2000 characters. A Job Server (1.8 or later) receives it too and shows it in its job lists and shared queue, to everyone signed in there; for an older one the job fails before uploading, with an error saying so (the submit call itself still returns the UPLOADING record) |
 | `start_after` | Hold until then: an epoch second, or `2026-01-31T18:30` |
 | `force_run` | Start it now, ahead of the queue — see [above](#starting-a-small-job-ahead-of-the-queue) |
 | `force_after_previous` | With `force_run` on a helper host, wait for the previous forced job to end (even if it fails); default false |

@@ -325,7 +325,7 @@ class SubmitDialog(QDialog):
         self.txt_note.setMaxLength(NOTE_MAX)
         self.txt_note.setPlaceholderText("Optional free text kept with the job")
         self.txt_note.setToolTip(
-            "Kept with the job and shown in its details. A Job Server also shows it in its "
+            "Kept with the job: shown in the job list and its details. A Job Server also shows it in its "
             "lists and shared queue, to everyone signed in there."
         )
         top.addRow("Host", self.cmb_host)

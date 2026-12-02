@@ -351,7 +351,7 @@ class JobsDialog(QDialog):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         # Stretching Name consumed only the space left by the other columns,
         # so it collapsed to an ellipsis in a narrow monitor.
-        for column, width in enumerate((50, 180, 100, 75, 90, 90, 85, 115, 115, 60)):
+        for column, width in enumerate((50, 180, 100, 75, 90, 90, 85, 115, 115, 60, 200)):
             header.resizeSection(column, width)
         self.table.setItemDelegateForColumn(COLUMNS.index("State"), _StateColorDelegate(self.table))
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._update_actions())
@@ -700,7 +700,7 @@ class JobsDialog(QDialog):
             )
             if confirm != QMessageBox.StandardButton.Yes:
                 return
-        self.open_submit_dialog(
+        dialog = self.open_submit_dialog(
             files=list(job.input_files),
             name=job.name,
             host_id=job.host_id,
@@ -710,6 +710,8 @@ class JobsDialog(QDialog):
             remote_dir=job.remote_dir if job.remote_dir_provided else "",
             remote_input=job.remote_input,
         )
+        if dialog is not None:
+            dialog.txt_note.setText(job.note)
 
     def open_file_browser(self) -> None:
         """Choose a host, and browse every file under its remote root."""
@@ -889,7 +891,9 @@ class JobsDialog(QDialog):
         if len(text) > NOTE_MAX:
             QMessageBox.warning(self, "Job Note", f"A note can be at most {NOTE_MAX} characters.")
             return
-        self.service.set_note(job, text, owner=self)
+        # No owner: done() only updates the store, and a window closed meanwhile
+        # must not leave the server's new note unrecorded here.
+        self.service.set_note(job, text)
 
     def _priority_selected(self) -> None:
         from .models import MAX_PRIORITY, MIN_PRIORITY
@@ -1244,6 +1248,7 @@ class JobsDialog(QDialog):
             ("Scheduler", job.scheduler),
             ("Queue id", job.remote_job_id),
             ("Priority", job.priority),
+            ("Note", job.note),
             ("Last error", job.last_error),
             ("", ""),
             ("", "--- scheduling ---"),

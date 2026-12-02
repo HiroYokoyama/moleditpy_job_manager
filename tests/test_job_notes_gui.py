@@ -49,4 +49,46 @@ class TestNoteUi(DialogTestCase):
             patch.object(self.service, "set_note") as update,
         ):
             dialog._note_selected()
-        update.assert_called_once_with(job, "checked", owner=dialog)
+        update.assert_called_once_with(job, "checked")
+
+
+def test_poller_carries_a_server_changed_note_back_and_saves_it(tmp_path):
+    from job_manager.poller import JobPoller
+    from job_manager.store import JobStore
+
+    from .fakes import make_host
+
+    store = JobStore(str(tmp_path))
+    host = make_host()
+    store.add_host(host)
+    poller = JobPoller(store, lambda h: None)
+    try:
+        store.add_job(Job(id="a", host_id=host.id, remote_job_id="s1", state="PENDING", note="old"))
+        saved = []
+        store.save_jobs = lambda *a, **k: saved.append(1)
+        poller._on_poll_finished(host.id, {"a": "PENDING"}, {}, {}, {}, {"a": "edited there"})
+        assert store.jobs["a"].note == "edited there"
+        assert saved
+    finally:
+        poller.stop()
+
+
+class TestNoteResubmitAndDetails(DialogTestCase):
+    def test_resubmit_keeps_the_note_and_details_show_it(self):
+        job = Job(
+            id="r1",
+            name="myjob",
+            host_id=self.host.id,
+            state=STATE_DONE,
+            note="keep me",
+            preset={"command_template": "mycommand {input}"},
+        )
+        self.store.add_job(job)
+        dialog = JobsDialog(self.service)
+        self.addCleanup(dialog.deleteLater)
+        dialog.table.selectRow(0)
+        assert "keep me" in dialog._describe(job)
+        dialog._resubmit_selected()
+        window = dialog._submit_windows[-1]
+        self.addCleanup(window.deleteLater)
+        assert window.txt_note.text() == "keep me"

@@ -660,7 +660,10 @@ def _run(client: JobManagerClient, args: argparse.Namespace) -> int:
         _print(client.set_priority(args.job_id, args.priority))
     elif args.subcommand == "note":
         reply = client.set_note(args.job_id, args.text)
-        _print(reply) if raw else print(_job_line(reply.get("job", {})))
+        if raw:
+            _print(reply)
+        else:
+            print(_job_line(reply.get("job", {})))
     elif args.subcommand == "recheck":
         reply = client.recheck(args.job_id)
         if raw:
