@@ -13,6 +13,16 @@ submits through the GUI.
 Read `docs/API.md` in this repository for the full field list and every
 route. This file is the operating procedure, not a copy of that reference.
 
+At a glance:
+
+1. Find the one command prefix that reaches the client (section 1).
+2. `--json ping` to confirm a manager is answering (section 2).
+3. Read hosts and presets; never invent them (section 3).
+4. Submit with full program paths and absolute input paths, optionally a
+   note; then `wait`, `log`, `download` (section 4).
+5. Judge the outcome by exit code and state (section 5).
+6. Ask the user before touching jobs you did not submit (section 8).
+
 ## 1. Confirm how the client is invoked on this machine
 
 Do this first, every new environment. The same client is reachable through
@@ -105,7 +115,8 @@ Never invent a host, preset or command. Read them first:
 <prefix> --json submit <input files> --host <host> --preset <preset>
 <prefix> --json submit <input files> --host <host> \
     --command "/opt/orca/orca {input} > {stem}.out" \
-    --cpus 8 --memory 16GB --fetch "*.out" --fetch "*.xyz"
+    --cpus 8 --memory 16GB --fetch "*.out" --fetch "*.xyz" \
+    --note "<free text>"
 <prefix> wait <job id> --download
 <prefix> log <job id> --lines 100
 <prefix> download <job id> --into <folder>
@@ -138,6 +149,21 @@ Rules that keep a submission correct:
   `job <id>`, or block with `wait`, before treating it as queued or done.
 - `submit --wait` submits, waits and downloads in one call, when a single
   blocking call is what the task wants.
+
+### Notes
+
+Any job can carry a note: optional free text of up to 2000 characters,
+kept with the job for whatever is worth recording beside it. Set it with
+`submit --note "<text>"` (field `note`), and replace it later, in any
+state, with `<prefix> --json note <job id> "<text>"`; `""` clears it. Job
+Manager shows it in its job list, and the job record returns it as `note`.
+
+On a Job Server host the note also goes to the server (1.8 or later; an
+older server refuses a job with a note, and the error says so). There it
+is shown in the job lists and in the shared queue, to every user signed in
+to that server. Write nothing in a note you would not show them, and never
+put a password, token or private path in it. The server only stores and
+displays a note; nothing reads it as an instruction.
 
 ## 5. Read results by exit code and state, not by text
 
@@ -184,7 +210,7 @@ not, fall back to the raw output file and say so.
 
 Job commands: `ping`, `hosts`, `presets`, `jobs`, `job`, `submit`,
 `cancel`, `download`, `log`, `files`, `wait`, `forget`, `hold`, `release`,
-`force`, `priority`, `recheck`.
+`force`, `priority`, `note`, `recheck`.
 
 Host commands: `host-queue`, `host-status`, `host-ls`, `host-stat`,
 `host-get`.
@@ -199,8 +225,9 @@ The read-only commands above, `submit` of a job the user asked for, `wait`,
 `log`, `files` and `download` are the normal working set. Stop and ask
 before any of these, even when the user has asked for work in general:
 
-- `cancel`, `forget`, `hold`, `release`, `force` or `priority` on a job you
-  did not just submit in this session. It may be someone else's calculation.
+- `cancel`, `forget`, `hold`, `release`, `force`, `priority` or `note` on
+  a job you did not just submit in this session. It may be someone else's
+  calculation, and on a Job Server its note is read by other people.
 - `force` in any case. It starts a job past the queue and past the core and
   memory budgets other agents are relying on. On a Job Server host, force
   run and `priority` are administrator operations, so the account the
@@ -223,15 +250,17 @@ shelling out. It is the same API and the same discovery:
 from job_manager.api_client import JobManagerClient
 
 client = JobManagerClient()
-job = client.submit(host="myhost", files=["h2o.inp"],
-                    command="/opt/orca/orca {input} > {stem}.out")
+job = client.submit(host="myhost", files=["/data/h2o.inp"],
+                    command="/opt/orca/orca {input} > {stem}.out",
+                    note="optional free text")
 final = client.wait(job["id"])
 if final["state"] != "DONE":
     raise RuntimeError(f"Job {final['id']}: {final['state']}")
 paths = client.download(final["id"], wait=True)["files"]
+client.set_note(final["id"], "")    # replace or clear the note later
 ```
 
-## Alternatives for better results
+## 10. Prefer the shorter, safer path
 
 - Prefer a saved preset over a hand-built command line whenever one matches
   the task. It carries the user's own tested settings for that host and

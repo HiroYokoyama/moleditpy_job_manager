@@ -188,6 +188,7 @@ is not one of them, so a client can find them without this page.
 | `GET` | `/jobs/{id}/files` | List its remote directory |
 | `POST` | `/jobs/{id}/force` | Start a waiting helper or Job Server job now, past the queue |
 | `POST` | `/jobs/{id}/priority` | Change a waiting helper or Job Server job's priority; body `{"priority": 10}` |
+| `POST` | `/jobs/{id}/note` | Replace a job's note, in any state; body `{"note": "text"}`, `""` clears it. A Job Server job's note changes on the server too |
 | `POST` | `/jobs/{id}/hold` | Manually hold a waiting helper or Job Server job |
 | `POST` | `/jobs/{id}/release` | Remove only the manual hold; preserve After conditions |
 | `POST` | `/jobs/{id}/recheck` | Look again at a `LOST` job |
@@ -374,6 +375,7 @@ somebody's input by accident is worse than an error.
 | `relay_source_dir`, `relay_filenames` | Copy named relative files from a directory on the same host at job start; use `after_job` if its producer is running. Unsupported on Job Server hosts |
 | `after_job` | Chain behind this job id, on the same host |
 | `chain_any` | Chain on the predecessor *ending*, not on it succeeding |
+| `note` | Free text kept with the job, up to 2000 characters. A Job Server (1.8 or later) receives it too and shows it in its job lists and shared queue, to everyone signed in there; an older one refuses a job with a note |
 | `start_after` | Hold until then: an epoch second, or `2026-01-31T18:30` |
 | `force_run` | Start it now, ahead of the queue — see [above](#starting-a-small-job-ahead-of-the-queue) |
 | `force_after_previous` | With `force_run` on a helper host, wait for the previous forced job to end (even if it fails); default false |
