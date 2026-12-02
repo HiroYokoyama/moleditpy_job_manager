@@ -257,6 +257,7 @@ def test_login_commands_start_each_server_job(server_service):
         force_run=False,
         auto_download=True,
         chain_any=False,
+        note="",
     )
     job.name = "example"
     client = Mock()
@@ -265,6 +266,7 @@ def test_login_commands_start_each_server_job(server_service):
     with patch("job_manager.job_server_client.client.JobServerClient", return_value=client):
         JobServerBackend(host).submit(preset, job, [])
     spec = client.submit.call_args.args[0]
+    assert "note" not in spec  # an older server refuses the field
     assert spec["command"].splitlines() == [
         "conda activate orca",
         "module load orca",
@@ -281,3 +283,102 @@ def test_trust_button_hands_the_url_and_ca_field_to_the_registration(server_serv
         with patch("job_manager.server_backend.show_ca_registration") as register:
             form.btn_server_trust.click()
         register.assert_called_once_with(form, host.server_url, form.txt_server_ca)
+
+
+def _server_job(note):
+    job = Mock(
+        id="example-job",
+        remote_dir_provided=False,
+        remote_input="",
+        start_after=None,
+        force_run=False,
+        auto_download=True,
+        chain_any=False,
+        note=note,
+    )
+    job.name = "example"
+    return job
+
+
+def _server_client(features):
+    client = Mock()
+    client.submit.return_value = {"id": "server-job", "owner_id": "owner", "state": "PENDING"}
+    client.request.return_value = {"execution_os": "linux", "features": features}
+    return client
+
+
+def test_a_note_is_sent_to_a_server_that_accepts_notes(server_service):
+    from job_manager.server_backend import JobServerBackend
+
+    _, host = server_service
+    client = _server_client(["job_notes"])
+    with patch("job_manager.job_server_client.client.JobServerClient", return_value=client):
+        JobServerBackend(host).submit(
+            SubmitPreset(command_template="run {input}"), _server_job("about 2 h"), []
+        )
+    assert client.submit.call_args.args[0]["note"] == "about 2 h"
+
+
+def test_a_note_for_an_older_server_is_refused_before_anything_is_sent(server_service):
+    from job_manager.server_backend import JobServerBackend
+
+    _, host = server_service
+    client = _server_client([])
+    with patch("job_manager.job_server_client.client.JobServerClient", return_value=client):
+        with pytest.raises(ValueError, match="does not accept notes"):
+            JobServerBackend(host).submit(
+                SubmitPreset(command_template="run {input}"), _server_job("x"), []
+            )
+    client.submit.assert_not_called()
+
+
+def test_a_changed_note_is_posted_to_the_server(server_service):
+    from job_manager.server_backend import JobServerBackend
+
+    _, host = server_service
+    client = _server_client(["job_notes"])
+    job = _server_job("")
+    job.remote_job_id = "server-job"
+    with patch("job_manager.job_server_client.client.JobServerClient", return_value=client):
+        JobServerBackend(host).set_note(job, "revised")
+    client.request.assert_any_call("POST", "/jobs/server-job/note", {"note": "revised"})
+
+
+def test_service_sets_a_server_jobs_note_there_and_here(server_service):
+    from job_manager.models import Job
+
+    service, host = server_service
+    job = Job(
+        name="example", host_id=host.id, server_job_id="server-job", remote_job_id="server-job"
+    )
+    service.store.add_job(job)
+    backend = Mock()
+    with patch("job_manager.server_backend.backend_for", return_value=backend):
+        service.set_note(job, "revised", on_error=pytest.fail)
+    backend.set_note.assert_called_once_with(job, "revised")
+    assert job.note == "revised"
+
+
+def test_a_refused_server_note_leaves_the_old_one(server_service):
+    from job_manager.models import Job
+
+    service, host = server_service
+    job = Job(name="example", host_id=host.id, server_job_id="server-job", note="old")
+    service.store.add_job(job)
+    backend = Mock()
+    backend.set_note.side_effect = ValueError("This Job Server does not accept notes")
+    errors = []
+    with patch("job_manager.server_backend.backend_for", return_value=backend):
+        service.set_note(job, "new", on_error=errors.append)
+    assert job.note == "old" and errors
+
+
+def test_a_local_jobs_note_changes_without_reaching_any_server(server_service):
+    from job_manager.models import Job
+
+    service, _ = server_service
+    job = Job(name="example", host_id="no-such-host")
+    service.store.add_job(job)
+    done = []
+    service.set_note(job, "kept here", on_done=done.append, on_error=pytest.fail)
+    assert job.note == "kept here" and done == [job]

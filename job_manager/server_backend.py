@@ -497,6 +497,8 @@ class JobServerBackend:
         if len(set(name.casefold() for name in names)) != len(names):
             raise ValueError("Input files must have distinct basenames")
         key = str(uuid.uuid5(uuid.NAMESPACE_URL, job.id))
+        if job.note and "job_notes" not in self._features():
+            raise ValueError("This Job Server does not accept notes; update it to 1.8 or later")
         spec = {
             "name": job.name,
             # The job's own script is the only place a server host can set up its
@@ -514,6 +516,9 @@ class JobServerBackend:
             "after_job": after_id,
             "chain_any": job.chain_any,
         }
+        if job.note:
+            # Only when there is one: a server older than 1.8 refuses the field.
+            spec["note"] = job.note
         result = self.client.submit(spec, dict(zip(names, local_files)), key)
         job.server_job_id = result["id"]
         job.server_id = self.client.server_id
@@ -663,6 +668,21 @@ class JobServerBackend:
         return self._waiting_change(
             f"/admin/jobs/{job.remote_job_id}/priority", {"priority": int(priority)}
         )
+
+    def set_note(self, job, note):
+        from .job_server_client.client import ClientError
+
+        try:
+            self.client.request("POST", f"/jobs/{job.remote_job_id}/note", {"note": note})
+        except ClientError as exc:
+            if exc.status in (404, 405) and "job_notes" not in self._features():
+                raise ValueError(
+                    "This Job Server does not accept notes; update it to 1.8 or later"
+                ) from exc
+            raise
+
+    def _features(self):
+        return set(self.client.request("GET", "/capabilities").get("features") or ())
 
     def tail(self, job, lines=100):
         info = self.client.request("GET", f"/jobs/{job.remote_job_id}/log?limit=1")

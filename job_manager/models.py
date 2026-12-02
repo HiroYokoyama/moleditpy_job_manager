@@ -131,6 +131,23 @@ def validate_priority(value: Any) -> int:
     return value
 
 
+#: Longest job note, in characters; the same limit as a Job Server's.
+NOTE_MAX = 2000
+
+
+def validate_note(value: Any) -> str:
+    """Free text kept with a job; empty means no note."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("A note must be text")
+    if "\0" in value:
+        raise ValueError("A note cannot contain a NUL character")
+    if len(value) > NOTE_MAX:
+        raise ValueError(f"A note can be at most {NOTE_MAX} characters")
+    return value
+
+
 #: Written by the generated run script; see schedulers.base.
 SENTINEL_NAME = ".moleditpy_rc"
 #: Touched by a chained job once its predecessor has finished and it starts
@@ -631,6 +648,9 @@ class Job:
     #: Position by submission time in the saved job list; 0 before numbering.
     number: int = 0
     priority: int = 0
+    #: Free text for whatever the submitter wants to keep with the job. A Job
+    #: Server receives it too and shows it in its lists and shared queue.
+    note: str = ""
 
     @property
     def is_active(self) -> bool:

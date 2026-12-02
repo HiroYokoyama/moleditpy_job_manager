@@ -45,6 +45,7 @@ class SubmissionWorkflow:
         download_all: Optional[bool] = None,
         beside_input: Optional[bool] = None,
         download_root: Optional[str] = None,
+        note: str = "",
     ) -> Job:
         """Create the job record and start the upload/submit on a worker.
 
@@ -67,8 +68,9 @@ class SubmissionWorkflow:
         job at once anyway unless it is chained, and choosing not to chain is
         the caller's part.
         """
-        from .models import validate_priority
+        from .models import validate_note, validate_priority
 
+        note = validate_note(note)
         priority = validate_priority(preset.priority)
         if priority and not host.uses_remote_runner:
             raise ValueError("Priority is only supported by the built-in helper queue")
@@ -106,6 +108,7 @@ class SubmissionWorkflow:
             remote_input=(remote_input or "").strip(),
             force_run=bool(force_run),
             priority=priority,
+            note=note,
         )
         job.touch(STATE_UPLOADING)
         self.service.store.add_job(job)
