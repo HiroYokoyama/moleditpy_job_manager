@@ -70,7 +70,9 @@ class TestViewing(EditorCase):
     def test_save_as_of_a_large_file_copies_all_of_it(self):
         data = b"line\n" * 2_000_000
         dialog = self.editor(data)
-        self.assertFalse(dialog.act_edit_mode.isEnabled())
+        # Shown whole, so it can be edited like any other file.
+        self.assertTrue(dialog.act_edit_mode.isEnabled())
+        self.assertEqual(dialog.view.document().blockCount(), 2_000_001)
         target = os.path.join(self.tmp, "copy.out")
         with patch(
             "job_manager.text_dialog.QFileDialog.getSaveFileName", return_value=(target, "")
