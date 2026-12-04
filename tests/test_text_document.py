@@ -72,6 +72,22 @@ def test_a_file_over_the_limit_is_read_only_and_says_so(tmp_path):
     assert "only its end" in document.note
 
 
+def test_a_large_file_is_read_whole_by_default(tmp_path):
+    # The viewer used to show only the last 5 MB of an output.
+    from job_manager.text_document import read_text_for_view
+
+    path = tmp_path / "big.out"
+    body = b"first line\n" + b"x" * 80 + b"\n"
+    path.write_bytes(body * (6 * 1024 * 1024 // len(body) + 1))
+
+    document = read_document(str(path))
+
+    assert document.editable
+    assert document.text.startswith("first line\n")
+    assert len(document.text) == path.stat().st_size
+    assert read_text_for_view(str(path)).startswith("first line\n")
+
+
 def test_a_broken_utf16_file_cannot_be_edited(tmp_path):
     path = tmp_path / "a.txt"
     path.write_bytes(codecs.BOM_UTF16_LE + b"a\x00\x00\xd8")

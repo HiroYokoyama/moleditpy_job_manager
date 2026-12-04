@@ -966,8 +966,8 @@ or leaving Edit Mode with unsaved changes asks first, and so does overwriting a
 file something else has changed since it was opened. A file keeps its encoding,
 byte order mark and line endings, shown beside the buttons. **File > Save Encoding**
 and **Save Line Endings** choose others; **Reopen with Encoding** reads it again as
-another when the detection guessed wrong. A file over 5 MB shows only its end and
-cannot be edited, and Save As of an unedited file copies the whole file exactly.
+another when the detection guessed wrong. The whole file is shown however large it
+is, and Save As of an unedited file copies the whole file exactly.
 
 A file's Text Viewer also
 has **Open in MoleditPy**: it passes the original file to the editor and closes
