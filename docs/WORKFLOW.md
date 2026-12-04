@@ -599,8 +599,10 @@ nothing, since it is never going to run.
 ### Memory and cores are read from your input
 
 You already state both in the input file, so the wizard reads them when you add
-one and fills *Memory* and *CPUs per task* in for you. It never writes over a
-value you have already typed.
+one and fills *Memory* and *CPUs per task* in for you. The input's numbers also
+replace those a preset filled in, the starred or last-used one included; an
+input that states neither keeps the preset's. It never writes over a value you
+have already typed.
 
 | Program | Read from |
 |---|---|
