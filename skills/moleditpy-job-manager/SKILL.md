@@ -206,6 +206,17 @@ and the rest, as one JSON object a script can read directly. Check it is
 installed first, for example with `moleditpy -r <name> --help`: when it is
 not, fall back to the raw output file and say so.
 
+- `-r` needs MoleditPy 5.3.0 or later.
+- Write the JSON with `-o <file.json>` rather than redirecting stdout: in
+  MoleditPy 5.3.5 and earlier a log line can land on stdout under
+  `moleditpy -r` and break the JSON.
+- `-s <key>` (repeatable) keeps only the top-level keys you need. The plain
+  summary lists the keys a file has, which differ between the three programs;
+  do not assume them.
+- `xyz <file>` writes the final structure as XYZ in Angstrom, and
+  `xyz --all <file>` every step (scan or IRC points, otherwise optimisation
+  cycles) as one multi-frame XYZ with each energy in the comment line.
+
 ## 7. Full command set
 
 Job commands: `ping`, `hosts`, `presets`, `jobs`, `job`, `submit`,
