@@ -599,8 +599,10 @@ nothing, since it is never going to run.
 ### Memory and cores are read from your input
 
 You already state both in the input file, so the wizard reads them when you add
-one and fills *Memory* and *CPUs per task* in for you. It never writes over a
-value you have already typed.
+one and fills *Memory* and *CPUs per task* in for you. The input's numbers also
+replace those a preset filled in, the starred or last-used one included; an
+input that states neither keeps the preset's. It never writes over a value you
+have already typed.
 
 | Program | Read from |
 |---|---|
@@ -966,8 +968,8 @@ or leaving Edit Mode with unsaved changes asks first, and so does overwriting a
 file something else has changed since it was opened. A file keeps its encoding,
 byte order mark and line endings, shown beside the buttons. **File > Save Encoding**
 and **Save Line Endings** choose others; **Reopen with Encoding** reads it again as
-another when the detection guessed wrong. A file over 5 MB shows only its end and
-cannot be edited, and Save As of an unedited file copies the whole file exactly.
+another when the detection guessed wrong. The whole file is shown however large it
+is, and Save As of an unedited file copies the whole file exactly.
 
 A file's Text Viewer also
 has **Open in MoleditPy**: it passes the original file to the editor and closes

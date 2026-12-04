@@ -436,6 +436,61 @@ class TestTheWizardReadsTheInput(DialogTestCase):
         self.assertEqual(preset.memory, "24000M")
         self.assertEqual(preset.cpus_per_task, 8)
 
+    def starred_preset(self):
+        preset = make_preset(host_id=self.host.id, name="mine", cpus_per_task=4, memory="4G")
+        self.store.add_preset(preset)
+        self.store.set_pref("submit_start_from", "default")
+        self.store.set_default_preset(self.host.id, preset.id)
+        return preset
+
+    def test_a_dropped_input_wins_over_the_starred_preset(self):
+        # The preset fills both fields first; they were then taken for typed
+        # values and the input's request never arrived, while the ticked box
+        # left both read-only.
+        self.starred_preset()
+        dialog = self.dialog()
+        self.assertEqual(dialog.spin_cpus.value(), 4)
+
+        dialog.prefill(files=[self.orca_input()])
+
+        self.assertEqual(dialog.spin_cpus.value(), 8)
+        self.assertEqual(dialog.txt_memory.text(), "24000M")
+
+    def test_choosing_a_preset_after_the_file_keeps_the_input_request(self):
+        preset = self.starred_preset()
+        self.store.set_pref("submit_start_from", "empty")
+        dialog = self.dialog()
+        dialog.add_files([self.orca_input()])
+
+        dialog.cmb_preset.setCurrentIndex(dialog.cmb_preset.findData(preset.id))
+
+        self.assertEqual(dialog.spin_cpus.value(), 8)
+        self.assertEqual(dialog.txt_memory.text(), "24000M")
+
+    def test_a_file_stating_nothing_falls_back_to_the_preset(self):
+        self.starred_preset()
+        dialog = self.dialog()
+        dialog.add_files([self.orca_input()])
+        dialog.file_table.setRowCount(0)
+        path = os.path.join(self.tmp, "mol.xyz")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("1\nx\nH 0 0 0\n")
+
+        dialog.add_files([path])
+
+        self.assertEqual(dialog.spin_cpus.value(), 4)
+        self.assertEqual(dialog.txt_memory.text(), "4G")
+
+    def test_the_unticked_box_keeps_the_preset(self):
+        self.starred_preset()
+        self.store.set_pref("scan_resources", False)
+        dialog = self.dialog()
+
+        dialog.prefill(files=[self.orca_input()])
+
+        self.assertEqual(dialog.spin_cpus.value(), 4)
+        self.assertEqual(dialog.txt_memory.text(), "4G")
+
 
 class TestTheWizardRemembersTheLastSubmission(DialogTestCase):
     """Site settings come back; what the molecule decides does not."""

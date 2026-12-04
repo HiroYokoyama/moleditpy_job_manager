@@ -153,6 +153,13 @@ class SubmitDialog(QDialog):
         #: read-only, and a first file's numbers otherwise outlived the file.
         self._scanned_memory = ""
         self._scanned_cpus = 0
+        #: What the last preset put into Memory and CPUs. A starred or
+        #: last-used preset fills them before a dropped input is read, and
+        #: treating its numbers as typed-in kept the input's own request out
+        #: while the box was ticked and both fields were read-only. They are
+        #: also what a file stating nothing falls back to.
+        self._preset_memory = ""
+        self._preset_cpus = 1
         self._server_check_pending = False
         #: Set by a prefill that brings its own preset (Resubmit): the preset
         #: Settings would open on must not be put over it.
@@ -1063,6 +1070,9 @@ class SubmitDialog(QDialog):
         self._sync_default_star()
         if preset is not None:
             self._apply_preset(preset)
+            files = self.selected_files()
+            if files:
+                self._apply_scanned_resources(files[0])
         self._refresh_preview()
 
     def _apply_preset(self, preset: SubmitPreset) -> None:
@@ -1075,6 +1085,10 @@ class SubmitDialog(QDialog):
         cpus = 1 if cpus is None else int(cpus)
         set_spin_value(self.spin_cpus, max(cpus, self.spin_cpus.minimum()), extend=True)
         self.txt_memory.setText(preset.memory)
+        self._preset_cpus = self.spin_cpus.value()
+        self._preset_memory = self.txt_memory.text().strip()
+        self._scanned_cpus = 0
+        self._scanned_memory = ""
         self.spin_priority.setValue(preset.priority)
         self.txt_modules.setPlainText("\n".join(preset.modules or []))
         self.txt_pre.setPlainText("\n".join(preset.pre_commands or []))
@@ -1285,22 +1299,22 @@ class SubmitDialog(QDialog):
             and self._scanned_memory
             and self.txt_memory.text().strip() == self._scanned_memory
         ):
-            self.txt_memory.clear()
+            self.txt_memory.setText(self._preset_memory)
             self._scanned_memory = ""
         if not found.cores and self._scanned_cpus and self.spin_cpus.value() == self._scanned_cpus:
-            self.spin_cpus.setValue(1)
+            set_spin_value(self.spin_cpus, max(self._preset_cpus, 1), extend=True)
             self._scanned_cpus = 0
         self.lbl_scanned.setVisible(False)
         if not found.found:
             return
         filled = []
         memory = self.txt_memory.text().strip()
-        if found.memory_mb and (not memory or memory == self._scanned_memory):
+        if found.memory_mb and self._scan_may_replace_memory(memory):
             self._scanned_memory = input_scan.format_memory(found.memory_mb)
             self.txt_memory.setText(self._scanned_memory)
             filled.append(f"memory {self._scanned_memory}")
         cpus = self.spin_cpus.value()
-        if found.cores > 0 and (cpus <= 1 or cpus == self._scanned_cpus):
+        if found.cores > 0 and self._scan_may_replace_cpus(cpus):
             self._scanned_cpus = found.cores
             set_spin_value(self.spin_cpus, found.cores, extend=True)
             filled.append(f"{found.cores} CPUs")
@@ -1310,6 +1324,13 @@ class SubmitDialog(QDialog):
                 "Untick to enter them by hand."
             )
             self.lbl_scanned.setVisible(True)
+
+    def _scan_may_replace_memory(self, memory: str) -> bool:
+        """Empty, or put there by a scan or a preset rather than typed."""
+        return not memory or memory in (self._scanned_memory, self._preset_memory)
+
+    def _scan_may_replace_cpus(self, cpus: int) -> bool:
+        return cpus <= 1 or cpus in (self._scanned_cpus, self._preset_cpus)
 
     def _on_scan_resources_toggled(self, checked: bool) -> None:
         """Disable/enable the inputs, and act on it for the file already chosen."""
@@ -1863,10 +1884,12 @@ class SubmitDialog(QDialog):
                     raise ValueError(
                         f"{os.path.basename(path)}: CPU request is outside the supported range"
                     )
-                if not preset.memory or preset.memory == self._scanned_memory:
-                    individual.memory = input_scan.format_memory(found.memory_mb)
-                if preset.cpus_per_task <= 1 or preset.cpus_per_task == self._scanned_cpus:
-                    individual.cpus_per_task = max(1, found.cores)
+                if self._scan_may_replace_memory(preset.memory):
+                    individual.memory = (
+                        input_scan.format_memory(found.memory_mb) or self._preset_memory
+                    )
+                if self._scan_may_replace_cpus(preset.cpus_per_task):
+                    individual.cpus_per_task = found.cores or max(1, self._preset_cpus)
             overrun = self._resource_overrun(host, individual)
             if host.is_job_server:
                 overrun = self._server_resource_overrun(server_resources, individual)

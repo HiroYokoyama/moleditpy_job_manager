@@ -15,9 +15,10 @@ import tempfile
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
-#: The most of a text file shown at once; the end is kept, since that is where
-#: an output file says how it finished.
-TEXT_VIEW_LIMIT = 5 * 1024 * 1024
+#: The most of a text file shown at once, or None for all of it. A 5 MB cut
+#: (the end kept) hid most of a large output that the user wanted to read;
+#: fetching a very large remote file already asks first (host_file_browser).
+TEXT_VIEW_LIMIT: Optional[int] = None
 
 #: What the viewer offers: (label, codec, byte order mark).
 ENCODINGS: Tuple[Tuple[str, str, bytes], ...] = (
@@ -85,21 +86,21 @@ def _text_encoding(sample: bytes) -> str:
     return "utf-8"
 
 
-def read_text_for_view(path: str, limit: int = TEXT_VIEW_LIMIT) -> str:
+def read_text_for_view(path: str, limit: Optional[int] = TEXT_VIEW_LIMIT) -> str:
     """The file as text, or its last ``limit`` bytes with a line saying so."""
     size = os.path.getsize(path)
     with open(path, "rb") as handle:
         encoding = _text_encoding(handle.read(4))
         offset = 0
-        if size > limit:
+        if limit is not None and size > limit:
             offset = size - limit
             unit = 4 if encoding.startswith("utf-32") else 2 if encoding.startswith("utf-16") else 1
             offset += -offset % unit
         handle.seek(offset)
         # The file may grow between stat and read (a running calculation).
-        data = handle.read(limit)
+        data = handle.read(-1 if limit is None else limit)
     text = data.decode(encoding, errors="replace").removeprefix("﻿").replace("\r\n", "\n")
-    if size > limit:
+    if limit is not None and size > limit:
         # Cut at a line boundary, so the first line shown is a whole one.
         text = text.split("\n", 1)[-1]
         text = f"[Showing the last {limit // (1024 * 1024)} MB of {size:,} bytes]\n\n" + text
@@ -167,21 +168,26 @@ def _document(raw: str, encoding: str, bom: bytes, lossless: bool) -> TextDocume
 
 def read_document(
     path: str,
-    limit: int = TEXT_VIEW_LIMIT,
+    limit: Optional[int] = TEXT_VIEW_LIMIT,
     encoding: Optional[Tuple[str, bytes]] = None,
 ) -> TextDocument:
     """The file at ``path``; only its end, read only, if larger than ``limit``.
+
+    ``limit`` None reads the whole file, however large.
 
     ``encoding`` is (codec, byte order mark) to read it as instead of detecting,
     and raises UnicodeError when the file is not in that encoding.
     """
     size = os.path.getsize(path)
     data = b""
-    if size <= limit:
+    if limit is None:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    elif size <= limit:
         with open(path, "rb") as handle:
             # One more than the limit: the file may grow after the stat.
             data = handle.read(limit + 1)
-    if size > limit or len(data) > limit:
+    if limit is not None and (size > limit or len(data) > limit):
         with open(path, "rb") as handle:
             sample = handle.read(4)
         bom = next((mark for mark, _name in _BOMS if sample.startswith(mark)), b"")
