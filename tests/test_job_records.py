@@ -119,6 +119,18 @@ class TestTheRecord(unittest.TestCase):
         )
         self.assertEqual(once, twice)
 
+    def test_a_retried_server_submission_uploads_the_same_record(self):
+        # The record is in the submission's manifest; a retry of the same job,
+        # after the first attempt filled in the server's ids, must match it.
+        from job_manager.server_backend import _as_submitted
+
+        job = make_job(note="n", input_files=["/opt/work/mol.inp"])
+        before = job_metadata.dumps(build_record(_as_submitted(job), stable=True))
+        job.server_job_id = job.remote_job_id = job.remote_dir = "s-1"
+        job.state, job.submitted_at, job.last_error = "PENDING", 123.0, "lost reply"
+        after = job_metadata.dumps(build_record(_as_submitted(job), stable=True))
+        self.assertEqual(before, after)
+
     def test_anything_else_is_not_read_as_a_record(self):
         self.assertIsNone(job_metadata.parse(""))
         self.assertIsNone(job_metadata.parse("not json"))
@@ -311,6 +323,25 @@ class TestRebuildFromAFolder(TempCase):
         self.assertEqual(found.server_job_id, "s-1")
         self.assertEqual(found.server_id, "srv1")
         self.assertEqual(found.state, "DONE")
+
+    def test_a_job_servers_note_history_comes_back_too(self):
+        directory = self.path("server_job")
+        write(
+            os.path.join(directory, SERVER_METADATA_NAME),
+            json.dumps(
+                {
+                    "format": SERVER_FORMAT,
+                    "job": {"id": "s-1", "name": "web", "state": "DONE"},
+                    "note_history": [
+                        {"at": 1.0, "note": "first", "by": "alice"},
+                        {"at": 2.0, "note": "second", "by": "bob"},
+                    ],
+                }
+            ),
+        )
+        write(os.path.join(directory, "mol.out"))
+        [found] = scan_folder(self.root).jobs
+        self.assertEqual([e["note"] for e in found.note_history], ["first", "second"])
 
     def test_a_record_with_no_outputs_yet_still_lists_the_job(self):
         self.record_in(self.path("waiting"), make_job(remote_dir="/r"))

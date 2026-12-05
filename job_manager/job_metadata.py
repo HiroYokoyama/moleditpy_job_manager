@@ -401,6 +401,14 @@ def job_from_records(
         for key in ("submitted_at", "started_at", "ended_at"):
             if server_job.get(key):
                 data["finished_at" if key == "ended_at" else key] = server_job[key]
+    if not data.get("note_history") and isinstance(server.get("note_history"), list):
+        # A job from the server's web page has no Job Manager record; its notes
+        # are only in the server's.
+        data["note_history"] = [
+            {key: entry.get(key) for key in ("at", "note", "by") if key in entry}
+            for entry in server["note_history"]
+            if isinstance(entry, dict)
+        ]
     job = Job.from_dict(data)
     job.downloaded = False
     job.downloaded_files = []

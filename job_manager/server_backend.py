@@ -18,6 +18,43 @@ IMPORT_SKIPPED_STATES = frozenset({"DONE", "FAILED", "CANCELLED", "LOST", "UPLOA
 INSTALL_HINT = "Job Server support needs optional cryptography >=50.0.2. Install with: python -m pip install --upgrade 'cryptography>=50.0.2'"
 
 
+#: What a submission fills in or changes on the job. Left out of the record
+#: uploaded with it: the record is part of the submission's manifest, and the
+#: same job submitted again -- a retry after a lost reply -- must send the same
+#: manifest, or the server refuses it as a different request.
+_SET_BY_SUBMITTING = (
+    "server_job_id",
+    "server_id",
+    "owner_user_id",
+    "execution_os",
+    "last_server_state",
+    "server_queue_ahead",
+    "remote_job_id",
+    "remote_dir",
+    "command",
+    "log_file",
+    "state",
+    "rc",
+    "last_error",
+    "submitted_at",
+    "started_at",
+    "finished_at",
+    "updated_at",
+)
+
+
+def _as_submitted(job):
+    """A copy of ``job`` as it stood before any submission touched it."""
+    from .models import Job
+
+    data = job.to_dict()
+    for key in _SET_BY_SUBMITTING:
+        data.pop(key, None)
+    copy = Job.from_dict(data)
+    copy.updated_at = 0.0
+    return copy
+
+
 def client_available():
     try:
         if importlib.util.find_spec("cryptography") is None:
@@ -566,7 +603,7 @@ class JobServerBackend:
             return ""
         try:
             record = build_record(
-                job,
+                _as_submitted(job),
                 self.host,
                 plugin_version=PLUGIN_VERSION,
                 history=[history_entry("submitted", stamped=False, note=job.note)],
