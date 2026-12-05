@@ -88,7 +88,7 @@ class TestTheRecord(unittest.TestCase):
     def test_what_only_this_machine_knows_is_left_out(self):
         job = make_job(downloaded=True, downloaded_files=["/opt/here/mol.out"], number=7)
         record = build_record(job)
-        for key in ("downloaded", "downloaded_files", "number", "command"):
+        for key in ("downloaded", "downloaded_files", "number"):
             self.assertNotIn(key, record["job"])
 
     def test_a_second_writer_extends_the_history_and_keeps_the_submitter(self):
@@ -237,6 +237,7 @@ class TestRebuildFromAFolder(TempCase):
             note="second thought",
             note_history=[{"event": "note", "note": "first thought", "at": 1.0}],
             preset={"command_template": "orca {input}"},
+            command="/opt/orca/orca mol.inp > mol.out",
         )
         directory = self.path("opt")
         self.record_in(directory, job, host)
@@ -250,6 +251,8 @@ class TestRebuildFromAFolder(TempCase):
         self.assertEqual(found.note, "second thought")
         self.assertEqual(found.note_history[0]["note"], "first thought")
         self.assertEqual(found.preset["command_template"], "orca {input}")
+        # The script it ran is not downloaded; the record is the only copy here.
+        self.assertEqual(found.command, "/opt/orca/orca mol.inp > mol.out")
         self.assertEqual(found.state, STATE_DONE)
         self.assertEqual(found.local_dir, directory)
         self.assertEqual([os.path.basename(p) for p in found.downloaded_files], ["mol.out"])

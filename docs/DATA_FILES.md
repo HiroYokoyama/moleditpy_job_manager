@@ -39,7 +39,7 @@ chose, which other jobs may share). It holds:
 
 | Section | What |
 |---|---|
-| `job` | The job record as the list keeps it: name, queue id, preset, fetch patterns, note and note history |
+| `job` | The job record as the list keeps it: name, queue id, the command it ran, preset, fetch patterns, note and note history |
 | `host` | The host profile's name, backend, scheduler, machine, account, port, jump host and root. Never key paths, passwords, SSH options or login commands |
 | `submitter` | The account, machine and operating system it was submitted from, and the local input files and their folders |
 | `execution` | The job directory as given and as the host resolves it, the account it runs under, the machine's own name, the script, sentinel and log names |

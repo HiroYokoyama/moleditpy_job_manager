@@ -140,11 +140,10 @@ def describe_host(host) -> Dict[str, Any]:
 
 
 def _job_fields(job: Job) -> Dict[str, Any]:
-    record = {key: value for key, value in job.to_dict().items() if key not in _LOCAL_ONLY}
-    # The script is in the directory beside this file under script_name; a
-    # second copy would only double the record for nothing.
-    record.pop("command", None)
-    return record
+    # The command stays in: the script beside it on the host is not among the
+    # files a download brings back, and a job rebuilt from its results folder
+    # would otherwise not say what it ran.
+    return {key: value for key, value in job.to_dict().items() if key not in _LOCAL_ONLY}
 
 
 def build_record(
