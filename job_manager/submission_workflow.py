@@ -110,6 +110,10 @@ class SubmissionWorkflow:
             priority=priority,
             note=note,
         )
+        if job.note:
+            from .job_metadata import history_entry
+
+            job.note_history = [history_entry("note", note=job.note)]
         job.touch(STATE_UPLOADING)
         self.service.store.add_job(job)
         self.service.jobs_changed.emit()

@@ -6,10 +6,13 @@ everything happens on one thread.
 """
 
 import os
+import socket
 import tempfile
 import time
 import unittest
+from unittest import mock
 from unittest.mock import patch
+from urllib.error import URLError
 
 import pytest
 
@@ -23,6 +26,7 @@ from job_manager.models import (  # noqa: E402
 )
 from job_manager.models import HostProfile  # noqa: E402
 from job_manager.poller import (  # noqa: E402
+    JOB_SERVER_MAX_BACKOFF,
     MANUAL_REFRESH_COOLDOWN,
     MAX_BACKOFF,
     JobPoller,
@@ -260,6 +264,76 @@ class TestErrorHandling(PollerTestCase):
         self.poller.host_error.connect(lambda host_id, msg: errors.append(msg))
         self.poller.tick(force=True)
         self.assertEqual(len(errors), 1)
+
+
+class TestAJobServerThatDropsOut(PollerTestCase):
+    """A Job Server whose name lookup failed for a moment comes back by itself.
+
+    It used to wait up to a quarter of an hour between retries, as an SSH host
+    does, which looked as though only restarting the application helped; and
+    the reason read ``<urlopen error [Errno 11001] getaddrinfo failed>``.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from job_manager.models import BACKEND_JOB_SERVER
+
+        self.server = make_host(
+            id="server1",
+            name="server",
+            backend=BACKEND_JOB_SERVER,
+            server_url="https://myserver.local:8766",
+        )
+        self.store.add_host(self.server)
+        self.add_job("s1", host_id=self.server.id)
+
+        class Unreachable:
+            def poll(self, jobs):
+                raise URLError(socket.gaierror(11001, "getaddrinfo failed"))
+
+        patcher = mock.patch("job_manager.server_backend.backend_for", lambda host: Unreachable())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_it_is_retried_within_two_minutes_however_often_it_failed(self):
+        for _ in range(20):
+            self.poller._next_poll.clear()
+            self.poller.tick(force=True)
+        self.assertLessEqual(self.poller.backoff_for(self.server.id), JOB_SERVER_MAX_BACKOFF)
+
+    def test_the_reason_says_the_name_did_not_resolve(self):
+        errors = []
+        self.poller.host_error.connect(lambda host_id, msg: errors.append((host_id, msg)))
+        self.poller.tick(force=True)
+        [message] = [msg for host_id, msg in errors if host_id == self.server.id]
+        self.assertIn("Cannot find myserver.local", message)
+        self.assertNotIn("urlopen", message)
+
+    def test_an_ssh_host_keeps_its_long_ceiling(self):
+        self.assertGreater(MAX_BACKOFF, JOB_SERVER_MAX_BACKOFF)
+
+
+class TestDescribingAnUnreachableServer(unittest.TestCase):
+    def describe(self, reason):
+        from job_manager.server_backend import describe_unreachable
+
+        return describe_unreachable(URLError(reason), "https://myserver.local:8766")
+
+    def test_each_kind_of_failure_has_its_own_words(self):
+        self.assertIn("did not resolve", self.describe(socket.gaierror(11001, "x")))
+        self.assertIn("refused", self.describe(ConnectionRefusedError()))
+        self.assertIn("did not answer", self.describe(TimeoutError()))
+
+    def test_anything_else_keeps_its_detail(self):
+        self.assertIn("certificate verify failed", self.describe("certificate verify failed"))
+
+    def test_an_answer_from_the_server_is_not_a_failure_to_reach_it(self):
+        from urllib.error import HTTPError
+
+        from job_manager.server_backend import describe_unreachable
+
+        self.assertIsNone(describe_unreachable(HTTPError("u", 500, "x", {}, None)))
+        self.assertIsNone(describe_unreachable(ValueError("x")))
 
 
 class TestInFlightGuard(PollerTestCase):

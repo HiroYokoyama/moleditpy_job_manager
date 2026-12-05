@@ -142,7 +142,7 @@ class SettingsDialog(QDialog):
         note.setWordWrap(True)
         form.addRow(note)
         self.chk_default_auto_download = self._tick(
-            "Download results automatically when the job ends", "auto_download", True, False
+            "Download results automatically when the job ends", "auto_download", False, False
         )
         form.addRow(self.chk_default_auto_download)
         self.chk_default_download_all = self._tick(

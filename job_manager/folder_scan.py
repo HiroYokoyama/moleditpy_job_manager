@@ -19,7 +19,7 @@ import os
 import time
 from typing import Dict, List, Optional, Sequence
 
-from .models import SENTINEL_NAME, STATE_DONE, STATE_FAILED, Job
+from .models import SENTINEL_NAME, STATE_CANCELLED, STATE_DONE, STATE_FAILED, Job
 
 #: Extensions that make a directory worth a job record. Deliberately the
 #: outputs, not everything: a folder of inputs has nothing to open yet.
@@ -139,8 +139,103 @@ def _job_for(directory: str, names: Sequence[str], root: str) -> Optional[Job]:
     return job
 
 
-def scan_folder(root: str, max_depth: int = MAX_DEPTH, max_files: int = MAX_FILES) -> ScanResult:
+def _recorded_jobs(
+    directory: str, names: Sequence[str], hosts: Optional[Dict[str, object]]
+) -> List[Job]:
+    """The jobs this directory's records describe, in full.
+
+    One per Job Manager record: a directory the user prepared can hold several
+    jobs, each with its own record and sentinel. A Job Server's record joins
+    the one job beside it, or stands alone where the job came from the
+    server's web page and has no Job Manager record at all.
+    """
+    from .job_metadata import (
+        METADATA_PREFIX,
+        SERVER_FORMAT,
+        SERVER_METADATA_NAME,
+        job_from_records,
+        read_file,
+    )
+
+    client_names = sorted(
+        name for name in names if name.startswith(METADATA_PREFIX) and name.endswith(".json")
+    )
+    server = (
+        read_file(os.path.join(directory, SERVER_METADATA_NAME), SERVER_FORMAT)
+        if SERVER_METADATA_NAME in names
+        else None
+    )
+    records = [read_file(os.path.join(directory, name)) for name in client_names]
+    records = [record for record in records if record is not None]
+    if not records and server is None:
+        return []
+    results = sorted(name for name in names if _is_result(name) and not name.startswith("."))
+    jobs: List[Job] = []
+    for record in records or [None]:
+        job = job_from_records(record, server if len(records) <= 1 else None, hosts)
+        if job is None:
+            continue
+        mine = _files_of(job, results) if len(records) > 1 else results
+        job.local_dir = directory
+        job.downloaded_files = [os.path.join(directory, name) for name in mine]
+        job.downloaded = bool(job.downloaded_files)
+        _settle_state(job, directory, names, record, server)
+        jobs.append(job)
+    return jobs
+
+
+def _files_of(job: Job, results: Sequence[str]) -> List[str]:
+    """Which of a shared directory's outputs belong to this job: those named
+    after its input."""
+    stems = {
+        os.path.splitext(os.path.basename(path))[0]
+        for path in [*(job.input_files or []), job.remote_input]
+        if path
+    }
+    return [name for name in results if os.path.splitext(name)[0] in stems]
+
+
+def _settle_state(job: Job, directory: str, names: Sequence[str], record, server) -> None:
+    """The job's outcome: its own sentinel first, then what the records saw."""
+    sentinel = job.sentinel_name or SENTINEL_NAME
+    rc = _read_sentinel(directory, [name for name in names if name == sentinel])
+    if rc is None:
+        for entry in reversed((record or {}).get("history") or []):
+            if isinstance(entry, dict) and entry.get("event") in ("finished", "cancelled"):
+                state = str(entry.get("state") or "") or (
+                    STATE_CANCELLED if entry.get("event") == "cancelled" else ""
+                )
+                if state:
+                    job.state = state
+                    job.rc = entry.get("rc") if isinstance(entry.get("rc"), int) else job.rc
+                    job.finished_at = float(entry.get("at") or job.finished_at or 0.0)
+                    return
+        server_job = (server or {}).get("job") or {}
+        if server_job.get("state"):
+            job.state = str(server_job["state"])
+            job.rc = server_job.get("exit_code")
+            return
+    job.rc = rc
+    job.state = STATE_DONE if rc in (0, None) else STATE_FAILED
+    if rc not in (0, None):
+        job.last_error = f"the job directory records exit code {rc}"
+    if not job.finished_at:
+        stamps = [os.path.getmtime(path) for path in job.downloaded_files if os.path.exists(path)]
+        job.finished_at = max(stamps) if stamps else job.submitted_at
+
+
+def scan_folder(
+    root: str,
+    max_depth: int = MAX_DEPTH,
+    max_files: int = MAX_FILES,
+    hosts: Optional[Dict[str, object]] = None,
+) -> ScanResult:
     """Walk ``root`` and build one job record per directory of results.
+
+    A directory that carries the job's own record (see :mod:`job_metadata`)
+    is restored from it in full -- host, settings, notes and history -- and
+    ``hosts`` lets it find its host profile again. Anything else is inferred
+    from the files, as before.
 
     Ordered newest first, like the live list, so the calculation finished last
     is at the top where it is looked for.
@@ -167,10 +262,12 @@ def scan_folder(root: str, max_depth: int = MAX_DEPTH, max_files: int = MAX_FILE
             truncated = True
             break
         try:
-            job = _job_for(directory, names, root)
+            recorded = _recorded_jobs(directory, names, hosts)
+            job = None if recorded else _job_for(directory, names, root)
         except OSError:
             logging.debug("Job Manager: could not read %s", directory, exc_info=True)
             continue
+        jobs.extend(recorded)
         if job is not None:
             jobs.append(job)
 

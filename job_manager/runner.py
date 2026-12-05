@@ -15,7 +15,7 @@ import tempfile
 import time
 from typing import Dict, List, Optional, Sequence
 
-from . import PLUGIN_VERSION, dialect, remote_paths, remote_runner
+from . import PLUGIN_VERSION, dialect, job_metadata, remote_paths, remote_runner
 from .input_names import (
     UNSAFE_IN_COMMAND as UNSAFE_IN_COMMAND,
 )
@@ -215,6 +215,7 @@ def check_job_file_conflicts(job: Job, scheduler, local_files, relay_filenames=(
         sentinel_for(job),
         sentinel_for(job) + ".tmp",
         STARTED_NAME,
+        job_metadata.metadata_name_for(job),
     }
     inputs = {os.path.basename(path) for path in local_files}
     inputs.update(relay_filenames)
@@ -394,6 +395,7 @@ def submit_job(
     job.remote_job_id = remote_job_id
     job.submitted_at = time.time()
     job.touch(STATE_SUBMITTED)
+    record_submission(transport, host, job)
     return job
 
 
@@ -411,6 +413,122 @@ def _upload_text(transport: Transport, text: str, remote_path: str) -> None:
             os.unlink(handle.name)
         except OSError:
             logging.debug("Job Manager: temp script not removed: %s", handle.name)
+
+
+#: Separates the record from anything a login script printed before it.
+_RECORD_MARK = "@@MOLEDITPY-RECORD@@"
+
+
+def probe_execution(transport: Transport, host: HostProfile, job: Job) -> Dict[str, str]:
+    """What only the host can say: the absolute job directory, the account the
+    job runs under and the machine's own name.
+
+    ``~/moleditpy_jobs/...`` and a profile's user name are what this side
+    knows; the record must say where the files really are, under whom, on a
+    login node whose name may not be the one typed into the profile.
+    """
+    result = transport.run(dialect.for_host(host).where_am_i(job.remote_dir))
+    lines = [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+    if not result.ok or len(lines) < 3:
+        return {}
+    # The last three: a login script may print a banner first.
+    directory, user, machine = lines[-3:]
+    return {"absolute_dir": directory, "run_as": user, "run_on": machine}
+
+
+def read_job_record(transport: Transport, host: HostProfile, job: Job) -> Optional[dict]:
+    """The record in the job's directory, or None if there is none (yet)."""
+    if not job.remote_dir:
+        return None
+    path = remote_paths.join(job.remote_dir, job_metadata.metadata_name_for(job))
+    result = transport.run(dialect.for_host(host).read_files([path], _RECORD_MARK))
+    chunks = (result.stdout or "").split(_RECORD_MARK)
+    return job_metadata.parse(chunks[-1].strip()) if len(chunks) > 1 else None
+
+
+def write_job_record(
+    transport: Transport,
+    host: HostProfile,
+    job: Job,
+    events: Sequence[dict] = (),
+    execution: Optional[dict] = None,
+) -> dict:
+    """Merge ``events`` into the record beside the sentinel and write it back.
+
+    Read first: the record may have been extended from another machine since
+    this one last wrote it, and its history must survive. Written to a
+    temporary name and renamed, so a rebuild running at the same moment never
+    reads half a file.
+    """
+    previous = read_job_record(transport, host, job)
+    record = job_metadata.build_record(
+        job,
+        host,
+        plugin_version=PLUGIN_VERSION,
+        execution=execution,
+        history=events,
+        previous=previous,
+    )
+    name = job_metadata.metadata_name_for(job)
+    final = remote_paths.join(job.remote_dir, name)
+    staging = remote_paths.join(job.remote_dir, f"{name}.{os.getpid()}.tmp")
+    _upload_text(transport, job_metadata.dumps(record), staging)
+    transport.run(dialect.for_host(host).move(staging, final)).check("write the job record")
+    return record
+
+
+def record_submission(transport: Transport, host: HostProfile, job: Job) -> None:
+    """Write the first record once the job is in the queue.
+
+    Never fails the submission: the job is already running or waiting, and
+    missing paperwork is no reason to report it as not submitted.
+    """
+    try:
+        execution = probe_execution(transport, host, job)
+        execution["submitted_at"] = job.submitted_at
+        write_job_record(
+            transport,
+            host,
+            job,
+            [job_metadata.history_entry("submitted", note=job.note, remote_dir=job.remote_dir)],
+            execution,
+        )
+    except Exception:  # noqa: BLE001 - see the docstring
+        logging.warning(
+            "Job Manager: could not write the job record for %s", job.name, exc_info=True
+        )
+
+
+def find_job_records(transport: Transport, host: HostProfile, depth: int = 2) -> List[dict]:
+    """Every record under the host's job root, read in one round trip.
+
+    ``depth`` 2 is ``<root>/<job directory>/<record>``: where every job this
+    plugin made a directory for keeps it. A job run in a directory the user
+    chose elsewhere is not under the root and is not found here.
+    """
+    root = effective_root(host)
+    speak = dialect.for_host(host)
+    listing = transport.run(speak.find_named(root, depth, job_metadata.METADATA_PREFIX))
+    names = [
+        safe_relative_name(line.strip())
+        for line in (listing.stdout or "").splitlines()
+        if line.strip().endswith(".json") and not line.strip().endswith(".tmp")
+    ]
+    names = [name for name in names if name]
+    if not names:
+        return []
+    records: List[dict] = []
+    # In slices, so a root with thousands of jobs is not one command line
+    # longer than the host accepts.
+    for start in range(0, len(names), 100):
+        batch = names[start : start + 100]
+        paths = [remote_paths.join(root, name) for name in batch]
+        result = transport.run(speak.read_files(paths, _RECORD_MARK))
+        for chunk in (result.stdout or "").split(_RECORD_MARK)[1:]:
+            record = job_metadata.parse(chunk.strip())
+            if record is not None:
+                records.append(record)
+    return records
 
 
 def short_id(job_id: str) -> str:
@@ -545,6 +663,7 @@ def submit_to_runner(
     job.remote_job_id = entry
     job.submitted_at = time.time()
     job.touch(STATE_SUBMITTED)
+    record_submission(transport, host, job)
     return job
 
 

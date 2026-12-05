@@ -25,6 +25,11 @@ from .transport.base import TransportError
 
 #: Ceiling for the error backoff, in seconds.
 MAX_BACKOFF = 900
+#: The same for a Job Server. The long ceiling spares an SSH host (and its
+#: fail2ban) a login storm; a Job Server answers a poll cheaply, and a server
+#: whose name lookup dropped out for a minute must not then sit unpolled for
+#: a quarter of an hour, looking as if only a restart would bring it back.
+JOB_SERVER_MAX_BACKOFF = 120
 #: Only stops a double click or a held F5 from launching overlapping polls.
 MANUAL_REFRESH_COOLDOWN = 1.0
 #: How soon a host is asked after a job is handed to it, instead of waiting a
@@ -68,7 +73,12 @@ class _PollTask(_SignalRunnable):
             else:
                 updates = poll_host(transport, self.host, self.jobs)
         except (TransportError, ValueError, OSError) as exc:
-            self.signals.failed.emit(self.host.id, str(exc))
+            message = None
+            if self.host.is_job_server:
+                from .server_backend import describe_unreachable
+
+                message = describe_unreachable(exc, self.host.server_url)
+            self.signals.failed.emit(self.host.id, message or str(exc))
             return
         except Exception as exc:  # a backend may raise anything; never kill the pool
             logging.warning("Job Manager: unexpected poll error: %s", exc, exc_info=True)
@@ -356,7 +366,9 @@ class JobPoller(QObject):
         self._in_flight[host_id] = False
         interval = float(self.store.poll_interval_for(host_id))
         previous = self._backoff.get(host_id, interval)
-        delay = min(MAX_BACKOFF, max(interval, previous * 2))
+        host = self.store.hosts.get(host_id)
+        ceiling = JOB_SERVER_MAX_BACKOFF if host is not None and host.is_job_server else MAX_BACKOFF
+        delay = min(max(ceiling, interval), max(interval, previous * 2))
         self._backoff[host_id] = delay
         self._schedule_next(host_id, delay)
         logging.warning("Job Manager: poll of host %s failed: %s", host_id, message)

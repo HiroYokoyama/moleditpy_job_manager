@@ -135,6 +135,18 @@ def create_job_actions(parent, callbacks):
             "Build a read-only job list from results already on disk.",
         ),
         (
+            "restore_host",
+            "Restore from Host...",
+            callbacks["_restore_from_host"],
+            "Take back every job a host still has a record of, into this list.",
+        ),
+        (
+            "write_records",
+            "Write Job Records...",
+            callbacks["_write_job_records"],
+            "Put a record of each job beside its files, so the list can be rebuilt later.",
+        ),
+        (
             "archive",
             "Load Archive...",
             callbacks["_load_archive"],

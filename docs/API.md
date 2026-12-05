@@ -488,9 +488,10 @@ if final["state"] != "DONE":
 paths = client.download(final["id"], wait=True)["files"]
 ```
 
-`auto_download` is on by default, so the results are usually already on disk by
-the time `wait()` returns — `download(wait=True)` is what makes that certain
-before the next line reads them.
+`auto_download` follows the preset (or the field, when given). With it on, the
+results are usually already on disk by the time `wait()` returns —
+`download(wait=True)` is what makes that certain before the next line reads
+them, and what fetches them when it is off.
 
 ### A batch, running one after another
 

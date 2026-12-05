@@ -235,6 +235,12 @@ def _from_dict(cls: type, data: Dict[str, Any]) -> Any:
     for spec in fields(cls):
         if spec.name not in data:
             continue
+        if spec.name == "note_history":
+            # The one list of records rather than of strings.
+            raw = data[spec.name]
+            if isinstance(raw, list):
+                kwargs[spec.name] = [dict(entry) for entry in raw if isinstance(entry, dict)]
+            continue
         value = _coerce(data[spec.name], _default_of(spec))
         if value is not _NOT_GIVEN:
             kwargs[spec.name] = value
@@ -651,6 +657,10 @@ class Job:
     #: Free text for whatever the submitter wants to keep with the job. A Job
     #: Server receives it too and shows it in its lists and shared queue.
     note: str = ""
+    #: Every note the job has had, oldest first: ``{"at", "note", "by"}``.
+    #: A note can be rewritten, and the reason a job was run is exactly the
+    #: kind of thing that gets overwritten by the next thought.
+    note_history: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_active(self) -> bool:

@@ -927,6 +927,47 @@ still there. The list is written into that folder as `rebuilt_<date>.pmejdb`,
 so it travels with the results, and it is marked reconstructed: read only,
 for the reasons above.
 
+A folder that holds a job's record (`.moleditpy_job.json`, see
+[DATA_FILES.md](DATA_FILES.md#the-record-beside-each-job)) comes back whole
+instead of inferred: name, host, queue id, preset, note and note history, and
+its outcome from the sentinel or the record's own history. The host profile is
+found again by id, else by the same machine and account, else by the same Job
+Server. A directory shared by several jobs gives one record per job, each with
+the outputs named after its input.
+
+### Restoring jobs from a host
+
+**Restore from Host...** asks one host for every record under its job root and
+takes those jobs back into the live list, for a list that was lost or cleared
+or a second computer. They come back as ordinary jobs, polled and fetched like
+any other. A finished job comes back finished, read from its sentinel, without
+a notification or a download; one still running is left to the next poll. A job
+already in the list is not added twice. On a Job Server the server's own job
+list is asked instead, finished jobs included.
+
+Only directories under the host's root are searched, two levels down: a job run
+in a directory you chose elsewhere is not found there, but its record is still
+beside it and comes along with its results.
+
+### Writing records from a job list
+
+**Write Job Records...** puts each job's record beside its files, from whatever
+list is shown — the live list, an opened `.pmejdb`/`.pmejbs`, or an archive. It
+is for jobs submitted before records existed, or a list kept on another
+computer. The selected jobs are written, or every job when none is selected,
+into any of:
+
+* each job's results folder on this computer;
+* each job's directory on its host (one connection per host; a host that cannot
+  be reached is counted, not fatal — a Job Server writes its own record);
+* another folder the results were moved to. Each job is matched to its folder
+  there by the folder name it was downloaded into, then by the files it
+  downloaded. One that matches nothing gets `.moleditpy_job_<id>.json` in the
+  chosen folder itself.
+
+A record already there is extended, not replaced, and the list itself is not
+changed.
+
 ## 5. Results
 
 **SSH Terminal**, beside **Host Monitor**, opens a native system terminal in an
@@ -939,8 +980,10 @@ configured SSH port, key, jump host, and SSH options, and authenticate in the
 terminal. A real PTY supports full-screen programs, resizing, and Ctrl+C without
 additional Python packages. Closing Job Manager leaves the terminal independent.
 
-When a job reaches DONE or FAILED, matching files come back automatically (the
-fetch patterns, plus the log always) — **next to the input file** by default,
+Automatic download is **off by default**: results stay on the host until you
+ask for them, and *Download results automatically when the job ends* in
+Settings or in the wizard turns it on. With it on, when a job reaches DONE or
+FAILED, matching files come back by themselves — **next to the input file** by default,
 which is where you are already working. Untick *...next to the input file* on
 the wizard and they go to `~/.moleditpy/job_manager/downloads/<timestamp>_<name>/`
 instead, which is also where a job with no local input to sit beside puts them.
@@ -1053,7 +1096,9 @@ at the end of the record.
 |---|---|
 | **Default List** | Returns to the plugin's usual live list |
 | **Open List...** | Opens a saved `.pmejdb` or legacy `.pmejbs` list (`Ctrl+O`) |
-| **Rebuild from Folder...** | Builds a read-only list from calculation outputs on disk |
+| **Rebuild from Folder...** | Builds a read-only list from calculation outputs on disk, from job records where present |
+| **Restore from Host...** | Takes back into the live list every job a host still has a record of |
+| **Write Job Records...** | Writes each job's record into its results folder, its host directory or another folder |
 | **Save As...** | Offers SQLite `.pmejdb` and legacy JSON `.pmejbs` snapshots, both openable again |
 | **Convert to Job Database...** | Enabled for the current legacy list; verifies a DB, archives the original file, then switches tracking |
 | **Export CSV** | One row per job — state, exit code, timings, remote and local paths, the command |
@@ -1195,7 +1240,8 @@ helper is running — it only ever reads what is under `.moleditpy_runner/`.
 | `job.log` is not among the results | Deliberate: it is the wrapper's own log, not the calculation's output, and is never downloaded. **Log** reads it on the host |
 | A custom command you saved is not in the dropdown | See below |
 | Results in a sub-directory are not fetched | A pattern only reaches as deep as it is written. `*.out` means the job directory; use `scratch/*.out`, `*/*.out`, or `**/*.out` for any depth |
-| Poll errors, then silence | Per-host backoff, up to 15 minutes. **Refresh Now** clears it |
+| Poll errors, then silence | Per-host backoff, up to 15 minutes (2 for a Job Server). **Refresh Now** clears it |
+| "Cannot find myserver.local: its name did not resolve" | A `.local` name is looked up by multicast on the local network, and on Windows that lookup drops out now and then. Job Manager retries within 2 minutes; a fixed IP address for the server (a DHCP reservation on the router) avoids it |
 | Jobs sit at `PENDING` on the helper and nothing starts | The queue is held (**Hold the queue** in Hosts…), or the job in front needs more cores or memory than are free. The helper is strict FIFO, so a small job behind a large one waits with it |
 | Only one job runs at a time on the helper | **Run at most** is set to 1, or the budgets are smaller than two jobs need. **Detect** shows what the machine actually has |
 | A job asks for more memory than the machine has | It is given the whole machine and runs alone, rather than waiting for ever |

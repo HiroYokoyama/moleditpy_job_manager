@@ -66,8 +66,12 @@ class TestSubmittingWithNoInputFile(unittest.TestCase):
     def test_only_the_wrapper_is_uploaded(self):
         self.submit()
         uploaded = [remote for _local, remote in self.transport.uploads]
+        # Besides the job's own record, which is written once it is queued.
+        records = [name for name in uploaded if ".moleditpy_job" in name]
+        uploaded = [name for name in uploaded if name not in records]
         self.assertEqual(len(uploaded), 1)
         self.assertTrue(uploaded[0].endswith("moleditpy_run.sh"))
+        self.assertEqual(len(records), 1)
 
     def test_the_command_is_in_the_script(self):
         job = self.submit()

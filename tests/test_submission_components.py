@@ -30,14 +30,17 @@ def test_download_controls_are_this_jobs_and_leave_the_defaults_alone(tmp_path):
     }
     panel = SubmissionResources(store, callbacks)
     try:
-        panel.chk_auto_download.setChecked(False)
+        # Off by default: results stay on the host until asked for.
+        assert not panel.chk_auto_download.isChecked()
         assert not panel.chk_download_all.isEnabled()
         assert not panel.txt_download_root.isEnabled()
-        # The default lives in Settings; unticking it for one job leaves it.
-        assert JobStore(str(tmp_path)).get_pref("auto_download") is True
         panel.chk_auto_download.setChecked(True)
         assert panel.chk_download_all.isEnabled()
         assert panel.txt_download_root.isEnabled()
+        # The default lives in Settings; ticking it for one job leaves it.
+        assert JobStore(str(tmp_path)).get_pref("auto_download") is False
+        panel.chk_auto_download.setChecked(False)
+        assert not panel.chk_download_all.isEnabled()
     finally:
         shiboken6.delete(panel)
 
