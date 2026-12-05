@@ -238,12 +238,16 @@ class PowerShellDialect(Dialect):
 
         Reported with forward slashes, so one matcher serves both dialects and
         a pattern written for a cluster means the same thing on Windows.
+        The root is taken from ``Get-Item``, not ``Resolve-Path``: given an
+        8.3 short path (``RUNNER~1``), Resolve-Path keeps it short while the
+        files come back under the long name, and cutting one by the other's
+        length garbled every name.
         """
         quoted = self.quote(path)
         separator = "'\\'"
         return (
             f"if (Test-Path -LiteralPath {quoted}) {{ "
-            f"$root = (Resolve-Path -LiteralPath {quoted}).Path.TrimEnd({separator}) "
+            f"$root = (Get-Item -LiteralPath {quoted} -Force).FullName.TrimEnd({separator}) "
             f"+ {separator}; "
             f"Get-ChildItem -LiteralPath {quoted} -Force -Recurse -Depth {int(depth) - 1} "
             "-File | ForEach-Object { "
@@ -268,7 +272,7 @@ class PowerShellDialect(Dialect):
         pattern = self.quote(prefix + "*")
         return (
             f"if (Test-Path -LiteralPath {quoted}) {{ "
-            f"$root = (Resolve-Path -LiteralPath {quoted}).Path.TrimEnd({separator}) "
+            f"$root = (Get-Item -LiteralPath {quoted} -Force).FullName.TrimEnd({separator}) "
             f"+ {separator}; "
             f"Get-ChildItem -LiteralPath {quoted} -Force -Recurse -Depth {int(depth) - 1} "
             f"-File -Filter {pattern} | ForEach-Object {{ "

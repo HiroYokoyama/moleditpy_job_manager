@@ -495,6 +495,20 @@ class TestTheCommandsInPowerShell(TempCase):
         with open(self.path("job one", ".moleditpy_job.json"), encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "new")
 
+    def test_a_short_83_path_still_gives_names_relative_to_it(self):
+        # The Windows runner's temp folder is C:\Users\RUNNER~1\...: Resolve-Path
+        # kept that form while the files came back under the long one.
+        write(self.path("long directory name", "job one", ".moleditpy_job.json"), "{}")
+        short = self.run_ps(
+            "(New-Object -ComObject Scripting.FileSystemObject).GetFolder("
+            + dialect.POWERSHELL.quote(self.path("long directory name"))
+            + ").ShortPath"
+        ).strip()
+        found = self.run_ps(dialect.POWERSHELL.find_named(short, 2, ".moleditpy_job"))
+        self.assertEqual(found.strip(), "job one/.moleditpy_job.json")
+        listed = self.run_ps(dialect.POWERSHELL.list_tree(short, 2))
+        self.assertEqual(listed.strip(), "job one/.moleditpy_job.json")
+
     def test_the_host_reports_directory_account_and_machine(self):
         os.makedirs(self.path("job dir"))
         lines = [
