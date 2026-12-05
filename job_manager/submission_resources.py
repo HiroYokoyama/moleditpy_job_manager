@@ -106,7 +106,7 @@ class SubmissionResources(QWidget):
         self.txt_globs = QLineEdit("*.out, *.log, *.xyz, *.hess, *.fchk")
         self.txt_globs.setToolTip("Which files come back when the job ends, comma separated.")
         self.chk_auto_download = QCheckBox("Download results automatically when the job ends")
-        self.chk_auto_download.setChecked(bool(self.store.get_pref("auto_download", True)))
+        self.chk_auto_download.setChecked(bool(self.store.get_pref("auto_download", False)))
         self.chk_auto_download.toggled.connect(self._on_auto_download_toggled)
         # Off unless Settings says otherwise: opening a result pulls MoleditPy
         # to the front when the job ends.
@@ -145,6 +145,9 @@ class SubmissionResources(QWidget):
         self.btn_browse_download_root.setToolTip("Choose default download directory")
         self.btn_browse_download_root.clicked.connect(self._browse_download_root)
         self.btn_browse_download_root.setEnabled(self.chk_auto_download.isChecked())
+        # Once for the opening state too: with downloads off by default, the
+        # handler alone never ran and the reason never appeared.
+        self._on_auto_download_toggled(self.chk_auto_download.isChecked())
         dl_root_row = QWidget()
         dl_root_layout = QHBoxLayout(dl_root_row)
         dl_root_layout.setContentsMargins(0, 0, 0, 0)

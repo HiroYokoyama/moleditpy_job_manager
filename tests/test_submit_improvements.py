@@ -48,15 +48,17 @@ def test_submit_dialog_auto_download_is_per_job(service, qapp):
     service.store.add_host(host)
 
     dlg1 = SubmitDialog(service)
-    dlg1.chk_auto_download.setChecked(False)
-    assert service.store.get_pref("auto_download") is True
+    # Off by default: results stay on the host until asked for.
+    assert dlg1.chk_auto_download.isChecked() is False
+    dlg1.chk_auto_download.setChecked(True)
+    assert service.store.get_pref("auto_download") is False
 
     # The next window opens on the Settings default, not on the last job's tick.
     dlg2 = SubmitDialog(service)
-    assert dlg2.chk_auto_download.isChecked() is True
+    assert dlg2.chk_auto_download.isChecked() is False
 
-    service.store.set_pref("auto_download", False)
-    assert SubmitDialog(service).chk_auto_download.isChecked() is False
+    service.store.set_pref("auto_download", True)
+    assert SubmitDialog(service).chk_auto_download.isChecked() is True
 
 
 def test_submit_dialog_download_every_output(service, qapp):
@@ -67,6 +69,7 @@ def test_submit_dialog_download_every_output(service, qapp):
     # Off by default: everything includes scratch files and checkpoints.
     assert dlg.chk_download_all.isChecked() is False
 
+    dlg.chk_auto_download.setChecked(True)
     dlg.chk_download_all.setChecked(True)
     assert service.store.get_pref("download_every_output") is False
     assert dlg._download_choices()["download_all"] is True
@@ -376,6 +379,12 @@ def test_the_download_dependants_say_what_they_need(service, qapp, tmp_path):
     service.store.add_host(HostProfile(id="h1", name="Host1"))
     dlg = SubmitDialog(service)
 
+    # Already off as the window opens: the reason must be there from the start.
+    assert not dlg.chk_auto_download.isChecked()
+    assert not dlg.chk_download_all.isEnabled()
+    assert "needs automatic download" in dlg.chk_download_all.text()
+
+    dlg.chk_auto_download.setChecked(True)
     dlg.chk_auto_download.setChecked(False)
     assert not dlg.chk_download_all.isEnabled()
     assert "needs automatic download" in dlg.chk_download_all.text()

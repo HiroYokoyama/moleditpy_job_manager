@@ -1097,7 +1097,7 @@ class SubmitDialog(QDialog):
         self.txt_command.setText(preset.command_template)
         self.txt_globs.setText(", ".join(preset.fetch_globs or []))
         if preset.name in ("default", ""):
-            self.chk_auto_download.setChecked(bool(self.store.get_pref("auto_download", True)))
+            self.chk_auto_download.setChecked(bool(self.store.get_pref("auto_download", False)))
         else:
             self.chk_auto_download.setChecked(bool(preset.auto_download))
         self.chk_open_result.setChecked(bool(preset.open_result))

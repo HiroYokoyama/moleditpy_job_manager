@@ -106,7 +106,9 @@ DEFAULT_PREFS: Dict[str, Any] = {
     "download_root": "",
     #: Results beside the job's input by default; download_root is the fallback.
     "download_beside_input": True,
-    "auto_download": True,
+    #: Off by default: results stay on the host until asked for. A job's record
+    #: travels with any download, and Restore from Host finds it either way.
+    "auto_download": False,
     #: Off: everything includes scratch files and checkpoints that can run to
     #: gigabytes. Only the default; each submission chooses for itself.
     "download_every_output": False,
