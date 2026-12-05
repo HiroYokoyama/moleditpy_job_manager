@@ -25,12 +25,13 @@ PARTIAL_SUFFIX = ".moleditpy-part"
 #: the log on the host, which is where it belongs.
 def is_plugin_file(name: str, log_file: str = "") -> bool:
     """True for a file this plugin wrote, rather than the calculation."""
-    from .job_metadata import is_metadata_name
+    from .job_metadata import METADATA_PREFIX, is_metadata_name
     from .models import STARTED_NAME
 
-    if is_metadata_name(name):
-        return True
     leaf = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    if is_metadata_name(name) or (leaf.startswith(METADATA_PREFIX) and leaf.endswith(".tmp")):
+        # The record, or a staged copy an interrupted write left behind.
+        return True
     log_leaf = (log_file or "").replace("\\", "/").rsplit("/", 1)[-1]
     if log_leaf and leaf in (log_leaf, f"{log_leaf}.err"):
         return True

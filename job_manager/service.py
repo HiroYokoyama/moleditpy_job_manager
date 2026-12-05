@@ -307,6 +307,8 @@ class JobService(QObject):
         if host is None or host.is_job_server or not job.remote_dir or self._shutting_down:
             return
         entry = history_entry(event, **details)
+        # A copy: the GUI thread goes on changing the job while this runs.
+        job = Job.from_dict(job.to_dict())
 
         def work() -> None:
             transport = self.transport_for(host)
@@ -1312,9 +1314,10 @@ class JobService(QObject):
                         if outcome in (STATE_DONE, STATE_FAILED):
                             job.state = outcome
                             job.finished_at = job.finished_at or job.submitted_at
-                        elif not job.is_active:
-                            # No sentinel: the poll decides whether it still
-                            # runs or was lost.
+                        elif job.state not in TERMINAL_STATES and not job.is_active:
+                            # No sentinel and no recorded end: the poll decides
+                            # whether it still runs or was lost. A recorded end
+                            # (cancelled before the trap could write) stands.
                             job.state = STATE_SUBMITTED
                 return jobs
             finally:

@@ -171,6 +171,9 @@ def build_record(
     under and the absolute directory -- which this side cannot know alone.
     """
     previous = previous if isinstance(previous, dict) else {}
+    if (previous.get("job") or {}).get("id") not in (None, job.id):
+        # Another job's record: its history and submitter are not this job's.
+        previous = {}
     old_history = previous.get("history") if isinstance(previous.get("history"), list) else []
     merged_history = _merge_history(old_history, list(history))
     old_execution = previous.get("execution") if isinstance(previous.get("execution"), dict) else {}
@@ -295,17 +298,32 @@ def write_local_record(
         else metadata_name_for(job)
     )
     path = os.path.join(directory, name)
+    previous = read_file(path)
+    if previous is not None and (previous.get("job") or {}).get("id") not in (None, job.id):
+        # Two jobs downloaded into one folder: the second keeps a file of its
+        # own rather than taking over the first one's.
+        path = os.path.join(
+            directory, f"{METADATA_PREFIX}_{sanitize_name(job.id, fallback='job')}.json"
+        )
+        previous = read_file(path)
     record = build_record(
         job,
         host,
         plugin_version=plugin_version,
         history=events,
-        previous=read_file(path),
+        previous=previous,
     )
     staging = f"{path}.{os.getpid()}.tmp"
-    with open(staging, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(dumps(record))
-    os.replace(staging, path)
+    try:
+        with open(staging, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(dumps(record))
+        os.replace(staging, path)
+    except OSError:
+        try:
+            os.unlink(staging)
+        except OSError:
+            pass
+        raise
     return path
 
 

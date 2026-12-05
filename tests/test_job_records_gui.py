@@ -269,6 +269,14 @@ class TestRestoringFromTheHost(RecordsCase):
         self.assertEqual(self.store.jobs["f1"].host_id, self.host.id)
         self.assertEqual(heard, [], "a restored job must not announce itself as just finished")
 
+    def test_a_recorded_end_without_a_sentinel_stands(self):
+        cancelled = make_job(
+            id="c1", remote_dir="~/moleditpy_jobs/c1", remote_job_id="12", state="CANCELLED"
+        )
+        self.host_with(cancelled)
+        self.service.restore_from_host(self.host, lambda added, found: None)
+        self.assertEqual(self.store.jobs["c1"].state, "CANCELLED")
+
     def test_a_job_already_listed_is_not_added_twice(self):
         job = make_job(id="f1", remote_dir="~/moleditpy_jobs/f1", remote_job_id="10")
         self.store.add_job(Job.from_dict(job.to_dict()))

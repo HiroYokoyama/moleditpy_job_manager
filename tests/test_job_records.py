@@ -152,6 +152,9 @@ class TestItsName(unittest.TestCase):
             self.assertTrue(is_plugin_file(name), name)
         self.assertFalse(is_plugin_file("moleditpy_job.json"))
 
+    def test_a_staged_copy_left_behind_is_not_a_result(self):
+        self.assertTrue(is_plugin_file(".moleditpy_job.json.4242.tmp"))
+
     def test_an_input_cannot_take_the_records_name(self):
         job = make_job()
         with self.assertRaises(ValueError):
@@ -280,6 +283,13 @@ class TestRebuildFromAFolder(TempCase):
         [found] = scan_folder(self.root).jobs
         self.assertEqual((found.state, found.rc), ("FAILED", 2))
 
+    def test_a_cancelled_job_without_a_sentinel_comes_back_cancelled(self):
+        directory = self.path("opt")
+        self.record_in(directory, make_job(remote_dir="/r"), events=[history_entry("cancelled")])
+        write(os.path.join(directory, "mol.out"))
+        [found] = scan_folder(self.root).jobs
+        self.assertEqual(found.state, "CANCELLED")
+
     def test_a_shared_directory_gives_each_job_its_own_outputs(self):
         directory = self.path("shared")
         for ident, stem in (("a1", "mol1"), ("b2", "mol2")):
@@ -374,6 +384,23 @@ class TestWritingFromAJobList(TempCase):
         self.assertEqual(locate_job_folder(by_dir, index), self.path("moved", "2026_opt_job1"))
         self.assertEqual(locate_job_folder(by_file, index), self.path("moved", "elsewhere"))
         self.assertEqual(locate_job_folder(nothing, index), "")
+
+    def test_a_second_job_in_the_same_folder_gets_a_file_of_its_own(self):
+        first = make_job(id="a1", remote_dir="/r", note="first job")
+        second = make_job(id="b2", remote_dir="/r", note="second job")
+        write_local_record(first, None, self.root, [history_entry("submitted")])
+        write_local_record(second, None, self.root, [history_entry("recorded")])
+        kept = job_metadata.read_file(self.path(METADATA_NAME))
+        self.assertEqual(kept["job"]["id"], "a1")
+        self.assertEqual([e["event"] for e in kept["history"]], ["submitted"])
+        own = job_metadata.read_file(self.path(".moleditpy_job_b2.json"))
+        self.assertEqual(own["job"]["note"], "second job")
+        self.assertEqual([e["event"] for e in own["history"]], ["recorded"])
+
+    def test_another_jobs_record_is_never_merged_in(self):
+        other = build_record(make_job(id="a1"), None, history=[history_entry("submitted")])
+        record = build_record(make_job(id="b2"), None, previous=other)
+        self.assertEqual(record["history"], [])
 
     def test_a_collecting_folder_names_each_record_after_its_job(self):
         for ident in ("a1", "b2"):

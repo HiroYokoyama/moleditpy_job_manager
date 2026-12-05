@@ -19,7 +19,7 @@ import os
 import time
 from typing import Dict, List, Optional, Sequence
 
-from .models import SENTINEL_NAME, STATE_DONE, STATE_FAILED, Job
+from .models import SENTINEL_NAME, STATE_CANCELLED, STATE_DONE, STATE_FAILED, Job
 
 #: Extensions that make a directory worth a job record. Deliberately the
 #: outputs, not everything: a folder of inputs has nothing to open yet.
@@ -201,8 +201,10 @@ def _settle_state(job: Job, directory: str, names: Sequence[str], record, server
     rc = _read_sentinel(directory, [name for name in names if name == sentinel])
     if rc is None:
         for entry in reversed((record or {}).get("history") or []):
-            if isinstance(entry, dict) and entry.get("event") == "finished":
-                state = str(entry.get("state") or "")
+            if isinstance(entry, dict) and entry.get("event") in ("finished", "cancelled"):
+                state = str(entry.get("state") or "") or (
+                    STATE_CANCELLED if entry.get("event") == "cancelled" else ""
+                )
                 if state:
                     job.state = state
                     job.rc = entry.get("rc") if isinstance(entry.get("rc"), int) else job.rc
