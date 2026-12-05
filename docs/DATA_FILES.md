@@ -29,3 +29,33 @@ Job lists can also be exported to CSV. Archived lists open read-only.
 Result-folder imports also produce read-only lists. See
 [job-list management](WORKFLOW.md#7-keeping-exporting-and-clearing-the-list)
 and the [security model](SECURITY_MODEL.md) for storage and trust boundaries.
+
+## The record beside each job
+
+The job list is not the only copy of a job. When a job is queued, Job Manager
+writes `.moleditpy_job.json` into its directory on the host, beside the
+`.moleditpy_rc` sentinel (`.moleditpy_job_<job id>.json` in a directory you
+chose, which other jobs may share). It holds:
+
+| Section | What |
+|---|---|
+| `job` | The job record as the list keeps it: name, queue id, preset, fetch patterns, note and note history |
+| `host` | The host profile's name, backend, scheduler, machine, account, port, jump host and root. Never key paths, passwords, SSH options or login commands |
+| `submitter` | The account, machine and operating system it was submitted from, and the local input files and their folders |
+| `execution` | The job directory as given and as the host resolves it, the account it runs under, the machine's own name, the script, sentinel and log names |
+| `history` | What happened, when and from which account and machine: submitted, every note change (including clearing it), cancelled, finished with its state and exit code, downloaded |
+
+It is updated, never replaced: each change reads the record first and adds to
+its history, so changes from two computers both stay. It is written to a
+temporary name and renamed. A host that cannot be reached at that moment only
+misses that update; nothing the user did is held up or failed by it.
+
+Every download brings the record and the sentinel along, whatever the fetch
+patterns say, so a results folder carries them too. Neither is counted as a
+result. **Rebuild from Folder** and **Restore from Host** read them back; **Write
+Job Records** writes them from an existing list.
+
+A Job Server job carries Job Manager's record as one of its uploaded files, and
+the server writes its own `.moleditpy_server_job.json` beside it with what only
+the server knows: its job id, owner, the account and machine the job ran under,
+its working directory and its note history.
