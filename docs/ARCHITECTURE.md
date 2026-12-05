@@ -77,7 +77,7 @@ poller.
 * **Slow by default** — 120 s, floor 5 s, and anything under 30 s shows a
   warning in the toolbar. A shared login node is not a status API.
 * **The timer stops** when nothing is active and restarts on the next submit.
-* **Errors back off** exponentially to 15 minutes, per host.
+* **Errors back off** exponentially to 15 minutes, per host; a Job Server to 2 minutes.
 * **One poll in flight per host**, so a slow poll cannot stack up behind itself.
 * Each poll opens a transport and **closes it in a `finally`** — without that,
   every cycle leaked a ControlMaster socket directory and a persistent `ssh`

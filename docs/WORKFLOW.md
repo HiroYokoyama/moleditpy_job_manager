@@ -1240,7 +1240,8 @@ helper is running — it only ever reads what is under `.moleditpy_runner/`.
 | `job.log` is not among the results | Deliberate: it is the wrapper's own log, not the calculation's output, and is never downloaded. **Log** reads it on the host |
 | A custom command you saved is not in the dropdown | See below |
 | Results in a sub-directory are not fetched | A pattern only reaches as deep as it is written. `*.out` means the job directory; use `scratch/*.out`, `*/*.out`, or `**/*.out` for any depth |
-| Poll errors, then silence | Per-host backoff, up to 15 minutes. **Refresh Now** clears it |
+| Poll errors, then silence | Per-host backoff, up to 15 minutes (2 for a Job Server). **Refresh Now** clears it |
+| "Cannot find myserver.local: its name did not resolve" | A `.local` name is looked up by multicast on the local network, and on Windows that lookup drops out now and then. Job Manager retries within 2 minutes; a fixed IP address for the server (a DHCP reservation on the router) avoids it |
 | Jobs sit at `PENDING` on the helper and nothing starts | The queue is held (**Hold the queue** in Hosts…), or the job in front needs more cores or memory than are free. The helper is strict FIFO, so a small job behind a large one waits with it |
 | Only one job runs at a time on the helper | **Run at most** is set to 1, or the budgets are smaller than two jobs need. **Detect** shows what the machine actually has |
 | A job asks for more memory than the machine has | It is given the whole machine and runs alone, rather than waiting for ever |

@@ -55,6 +55,38 @@ def _as_submitted(job):
     return copy
 
 
+def describe_unreachable(exc, url=""):
+    """What a failed connection to a Job Server means, in words; None when
+    ``exc`` is not a failure to reach it.
+
+    ``urllib`` reports these as ``<urlopen error [Errno 11001] getaddrinfo
+    failed>``, which says nothing about what to do. A ``.local`` name in
+    particular is looked up by multicast on the local network, and on Windows
+    that lookup drops out now and then while the server is fine.
+    """
+    import socket
+    from urllib.error import HTTPError, URLError
+    from urllib.parse import urlsplit
+
+    if isinstance(exc, HTTPError) or not isinstance(exc, URLError):
+        return None
+    host = urlsplit(url).hostname or "the server"
+    reason = exc.reason
+    if isinstance(reason, socket.gaierror):
+        text = f"Cannot find {host}: its name did not resolve."
+        if host.endswith(".local"):
+            text += (
+                " .local names are looked up on the local network and drop out"
+                " at times; a fixed IP address for the server avoids that."
+            )
+        return text + " Retrying."
+    if isinstance(reason, ConnectionRefusedError):
+        return f"{host} refused the connection: the server is not listening on that address."
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return f"{host} did not answer in time. Retrying."
+    return f"Cannot reach {host}: {reason}"
+
+
 def client_available():
     try:
         if importlib.util.find_spec("cryptography") is None:
