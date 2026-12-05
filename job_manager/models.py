@@ -651,6 +651,10 @@ class Job:
     #: Free text for whatever the submitter wants to keep with the job. A Job
     #: Server receives it too and shows it in its lists and shared queue.
     note: str = ""
+    #: Every note the job has had, oldest first: ``{"at", "note", "by"}``.
+    #: A note can be rewritten, and the reason a job was run is exactly the
+    #: kind of thing that gets overwritten by the next thought.
+    note_history: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_active(self) -> bool:

@@ -140,6 +140,27 @@ JOB_LIST_FILTER = f"Job lists (*{JOB_EXTENSION} *{LEGACY_JOB_EXTENSION} *.json);
 #: the old pair read as navy on near-white in a dark theme.
 from .theme import CY_ACCENT2 as _ACCENT2  # noqa: E402 – after other imports
 
+
+def _record_name(job) -> str:
+    from .job_metadata import metadata_name_for
+
+    return metadata_name_for(job) if job.remote_dir else ""
+
+
+def _note_history_lines(job) -> List[str]:
+    """Each note the job has had, newest last: when, who, what."""
+    lines = []
+    for entry in job.note_history or []:
+        if not isinstance(entry, dict):
+            continue
+        by = entry.get("by") or {}
+        who = "@".join(part for part in (by.get("user"), by.get("machine")) if part)
+        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(entry.get("at") or 0)))
+        text = str(entry.get("note") or "(cleared)").replace("\n", " ")
+        lines.append(f"{stamp} {who}: {text}".strip())
+    return lines
+
+
 BANNER_STYLE = (
     f"background: palette(alternate-base); color: palette(text); "
     f"border: 1px solid palette(mid); border-left: 3px solid {_ACCENT2}; "
@@ -222,6 +243,7 @@ class JobsDialog(QDialog):
             "_open_ssh_terminal": self._open_ssh_terminal,
             "_open_job_ssh_terminal": self._open_job_ssh_terminal,
             "_rebuild_from_folder": self._rebuild_from_folder,
+            "_restore_from_host": self._restore_from_host,
             "_recheck_selected": self._recheck_selected,
             "_refresh_now": self._refresh_now,
             "_reload_jobs": self._reload_jobs,
@@ -251,6 +273,7 @@ class JobsDialog(QDialog):
                     "open_list",
                     "archive",
                     "rebuild",
+                    "restore_host",
                     None,
                     "save_as",
                     "convert",
@@ -522,6 +545,7 @@ class JobsDialog(QDialog):
         remote = bool(live and job and job.remote_dir)
         states = {
             "new": not reconstructed,
+            "restore_host": live and bool(self.service.store.hosts),
             "ssh_terminal": any(supports_ssh(host) for host in self.service.store.hosts.values()),
             "file_browser": any(
                 not host.is_job_server for host in self.service.store.hosts.values()
@@ -1249,6 +1273,7 @@ class JobsDialog(QDialog):
             ("Queue id", job.remote_job_id),
             ("Priority", job.priority),
             ("Note", job.note),
+            ("Note history", _note_history_lines(job)),
             ("Last error", job.last_error),
             ("", ""),
             ("", "--- scheduling ---"),
@@ -1292,6 +1317,7 @@ class JobsDialog(QDialog):
             ("Remote input", job.remote_input),
             ("Script file", job.script_name or "(scheduler default)"),
             ("Completion sentinel", job.sentinel_name or "(default)"),
+            ("Job record", _record_name(job)),
             ("Log file", job.log_file),
             ("Input files", job.input_files),
             ("Results folder", job.local_dir),
@@ -1479,9 +1505,11 @@ class JobsDialog(QDialog):
 
         from .folder_scan import scan_folder
 
+        hosts = dict(self.service.store.hosts)
+
         def work():
             # On a worker: a network-share folder takes real time to walk.
-            return scan_folder(folder)
+            return scan_folder(folder, hosts=hosts)
 
         def done(result) -> None:
             self._set_action_busy("rebuild", False)
@@ -1492,6 +1520,49 @@ class JobsDialog(QDialog):
             QMessageBox.warning(self, "Rebuild from folder", f"Could not read {folder}:\n{message}")
 
         run_async(self.service.pool, work, on_success=done, on_error=failed, owner=self)
+
+    def _restore_from_host(self) -> None:
+        """Ask one host for every job it has a record of and take them in."""
+        from PySide6.QtWidgets import QInputDialog
+
+        hosts = sorted(
+            (host for host in self.service.store.hosts.values() if host.enabled),
+            key=lambda host: host.name.lower(),
+        )
+        if not hosts:
+            QMessageBox.information(self, "Restore from host", "There is no host to ask.")
+            return
+        names = [host.name for host in hosts]
+        name, accepted = QInputDialog.getItem(
+            self,
+            "Restore from host",
+            "Take back the jobs this host still has a record of.\n"
+            "Jobs already in the list are left as they are; finished jobs come\n"
+            "back finished, without notifications or downloads.\n\nHost:",
+            names,
+            0,
+            False,
+        )
+        if not accepted:
+            return
+        host = hosts[names.index(name)]
+        self._set_action_busy("restore_host", True)
+        self._append_message(f"Looking for job records on {host.name}...")
+
+        def done(added: int, found: int) -> None:
+            self._set_action_busy("restore_host", False)
+            self._append_message(
+                f"{host.name}: restored {added} job(s)"
+                + (f"; {found - added} already listed" if found > added else "")
+                if found
+                else f"{host.name}: no job records found"
+            )
+
+        def failed(message: str) -> None:
+            self._set_action_busy("restore_host", False)
+            QMessageBox.warning(self, "Restore from host", f"{host.name}:\n{message}")
+
+        self.service.restore_from_host(host, done, failed, owner=self)
 
     def _use_rebuilt_list(self, folder: str, result) -> None:
         """Write what the scan found and switch the table to it."""

@@ -261,6 +261,8 @@ class JobService(QObject):
             self.job_finished.emit(job.id, state)
         if finished and state != STATE_DONE:
             self._warn_stranded(job)
+        if finished:
+            self.record_event(job, "finished", state=state, rc=job.rc, error=job.last_error)
         self._auto_download_if_due(job)
 
     def _auto_download_if_due(self, job: Job) -> None:
@@ -288,6 +290,39 @@ class JobService(QObject):
         host = self.store.hosts.get(host_id)
         label = host.name if host else host_id
         self.message.emit(f"{label}: {message}")
+
+    # --- the record in the job's directory ---------------------------------
+
+    def record_event(self, job: Job, event: str, **details) -> None:
+        """Add one line to the history kept beside the job's sentinel.
+
+        Off the GUI thread and best effort: the record is a safety copy, and a
+        host that cannot be reached right now is no reason to hold up, or fail,
+        what the user actually did. A Job Server keeps its own record.
+        """
+        from .job_metadata import history_entry
+        from .runner import write_job_record
+
+        host = self.store.hosts.get(job.host_id)
+        if host is None or host.is_job_server or not job.remote_dir or self._shutting_down:
+            return
+        entry = history_entry(event, **details)
+
+        def work() -> None:
+            transport = self.transport_for(host)
+            try:
+                write_job_record(transport, host, job, [entry])
+            finally:
+                transport.close()
+
+        run_async(
+            self.pool,
+            work,
+            on_success=lambda _result: None,
+            on_error=lambda message: logging.info(
+                "Job Manager: job record for %s not updated: %s", job.name, message
+            ),
+        )
 
     # --- results ------------------------------------------------------------
 
@@ -396,6 +431,13 @@ class JobService(QObject):
             self.job_updated.emit(job.id)
             self.poller.start()
             self.message.emit(f"Downloaded {len(paths or [])} file(s) for {job.name}")
+            self.record_event(
+                job,
+                "downloaded",
+                local_dir=local_dir,
+                files=len(paths or []),
+                automatic=bool(automatic) or None,
+            )
             self.results_ready.emit(job.id, list(paths or []))
             if automatic:
                 self.auto_results_ready.emit(job.id, list(paths or []))
@@ -517,6 +559,7 @@ class JobService(QObject):
             self.store.save_jobs()
             self.job_updated.emit(job.id)
             self.message.emit(f"Cancelled {job.name}")
+            self.record_event(job, "cancelled")
 
         run_async(self.pool, work, on_success=done, on_error=self.error.emit)
 
@@ -734,6 +777,12 @@ class JobService(QObject):
             if self.store.jobs.get(job.id) is not job:
                 fail("The job list changed while setting the note")
                 return
+            if note != job.note:
+                from .job_metadata import history_entry
+
+                entry = history_entry("note", note=note)
+                job.note_history = [*(job.note_history or []), entry][-500:]
+                self.record_event(job, "note", note=note, previous=job.note)
             job.note = note
             job.touch()
             self.store.save_jobs()
@@ -1091,6 +1140,75 @@ class JobService(QObject):
 
             run_async(self.pool, work, on_success=done, on_error=failed, quiet=True, owner=owner)
         return len(hosts)
+
+    def restore_from_host(
+        self,
+        host: HostProfile,
+        on_done: Callable[[int, int], None],
+        on_error: Optional[Callable[[str], None]] = None,
+        owner=None,
+    ) -> None:
+        """Take back into this list every job the host still has a record of.
+
+        For a list that was lost or cleared, or a second computer: each job
+        directory under the host's root carries a record of the job (see
+        :mod:`job_metadata`), and from it the job returns whole -- settings,
+        notes, history -- and is polled and fetched like any other. A Job
+        Server is asked for its jobs instead, finished ones included.
+
+        Finished jobs come back finished, read from their sentinels, so none of
+        them sets off a notification or a download as it arrives.
+        ``on_done(added, found)``.
+        """
+        fail = on_error or self.error.emit
+        known = {
+            job.remote_job_id
+            for job in self.store.jobs.values()
+            if job.host_id == host.id and job.remote_job_id
+        }
+
+        def work() -> List[Job]:
+            if host.is_job_server:
+                from .server_backend import backend_for
+
+                return backend_for(host).untracked(known, include_finished=True)
+            from .job_metadata import job_from_records
+            from .runner import _read_sentinels, find_job_records
+
+            transport = self.transport_for(host)
+            try:
+                jobs = []
+                for record in find_job_records(transport, host):
+                    job = job_from_records(record, None, {host.id: host})
+                    if job is None or not job.remote_dir or not job.remote_job_id:
+                        continue
+                    # This host was asked, so this is its job, whatever
+                    # profile id the record was written under.
+                    job.host_id, job.host_name, job.scheduler = host.id, host.name, host.scheduler
+                    if job.remote_job_id in known:
+                        continue
+                    jobs.append(job)
+                if jobs:
+                    for job, outcome in zip(jobs, _read_sentinels(transport, jobs)):
+                        if outcome in (STATE_DONE, STATE_FAILED):
+                            job.state = outcome
+                            job.finished_at = job.finished_at or job.submitted_at
+                        elif not job.is_active:
+                            # No sentinel: the poll decides whether it still
+                            # runs or was lost.
+                            job.state = STATE_SUBMITTED
+                return jobs
+            finally:
+                transport.close()
+
+        def done(found: List[Job]) -> None:
+            added = self.store.adopt_jobs(found)
+            if added:
+                self.jobs_changed.emit()
+                self.poller.start()
+            on_done(added, len(found))
+
+        run_async(self.pool, work, on_success=done, on_error=fail, owner=owner)
 
     def shutdown(self) -> None:
         from . import host_sampler

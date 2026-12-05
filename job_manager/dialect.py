@@ -90,6 +90,29 @@ class Dialect:
             f"find . -maxdepth {int(depth)} -type f 2>/dev/null | sed 's|^\\./||' || true"
         )
 
+    def move(self, source: str, destination: str) -> str:
+        """Replace ``destination`` with ``source`` in one rename."""
+        return f"mv -f {self.quote(source)} {self.quote(destination)}"
+
+    def where_am_i(self, path: str) -> str:
+        """The absolute directory, the account and the machine, one per line.
+
+        What a job record needs and the submitting side cannot know: ``~``
+        and a relative remote root mean nothing once copied elsewhere.
+        """
+        return (
+            f"cd {self.quote(path)} 2>/dev/null && pwd -P && "
+            "(id -un 2>/dev/null || whoami) && (hostname 2>/dev/null || uname -n)"
+        )
+
+    def find_named(self, path: str, depth: int, prefix: str) -> str:
+        """Files under ``path`` whose name starts with ``prefix``, relative."""
+        return (
+            f"cd {self.quote(path)} 2>/dev/null && "
+            f"find . -maxdepth {int(depth)} -type f -name {shlex.quote(prefix + '*')} "
+            "2>/dev/null | sed 's|^\\./||' || true"
+        )
+
     def tail(self, path: str, lines: int) -> str:
         return f"tail -n {int(lines)} {self.quote(path)} 2>&1 || true"
 
@@ -224,6 +247,31 @@ class PowerShellDialect(Dialect):
             f"+ {separator}; "
             f"Get-ChildItem -LiteralPath {quoted} -Force -Recurse -Depth {int(depth) - 1} "
             "-File | ForEach-Object { "
+            f"$_.FullName.Substring($root.Length).Replace({separator}, '/') }} }}"
+        )
+
+    def move(self, source: str, destination: str) -> str:
+        return (
+            f"Move-Item -LiteralPath {self.quote(source)} "
+            f"-Destination {self.quote(destination)} -Force"
+        )
+
+    def where_am_i(self, path: str) -> str:
+        return (
+            f"Set-Location -LiteralPath {self.quote(path)}; (Get-Location).ProviderPath; "
+            "[Environment]::UserName; [System.Net.Dns]::GetHostName()"
+        )
+
+    def find_named(self, path: str, depth: int, prefix: str) -> str:
+        quoted = self.quote(path)
+        separator = "'\\'"
+        pattern = self.quote(prefix + "*")
+        return (
+            f"if (Test-Path -LiteralPath {quoted}) {{ "
+            f"$root = (Resolve-Path -LiteralPath {quoted}).Path.TrimEnd({separator}) "
+            f"+ {separator}; "
+            f"Get-ChildItem -LiteralPath {quoted} -Force -Recurse -Depth {int(depth) - 1} "
+            f"-File -Filter {pattern} | ForEach-Object {{ "
             f"$_.FullName.Substring($root.Length).Replace({separator}, '/') }} }}"
         )
 

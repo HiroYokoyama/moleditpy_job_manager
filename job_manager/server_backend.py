@@ -520,7 +520,20 @@ class JobServerBackend:
         if job.note:
             # Only when there is one: a server older than 1.8 refuses the field.
             spec["note"] = job.note
-        result = self.client.submit(spec, dict(zip(names, local_files)), key)
+        uploads = dict(zip(names, local_files))
+        record_path = self._job_record_file(job, names)
+        if record_path:
+            from .job_metadata import METADATA_NAME
+
+            uploads[METADATA_NAME] = record_path
+        try:
+            result = self.client.submit(spec, uploads, key)
+        finally:
+            if record_path:
+                try:
+                    os.unlink(record_path)
+                except OSError:
+                    pass
         job.server_job_id = result["id"]
         job.server_id = self.client.server_id
         job.owner_user_id = result["owner_id"]
@@ -536,7 +549,37 @@ class JobServerBackend:
         job.touch(result["state"])
         return job
 
-    def untracked(self, known):
+    def _job_record_file(self, job, names):
+        """Job Manager's record of the job, as a file to upload with its inputs.
+
+        The server keeps its own record beside it (``.moleditpy_server_job.json``);
+        this one says what only the submitting side knows -- who submitted it
+        from which machine, from which folder, with which settings. Skipped,
+        never fatal, when an input already has the name.
+        """
+        import tempfile
+
+        from . import PLUGIN_VERSION
+        from .job_metadata import METADATA_NAME, build_record, dumps, history_entry
+
+        if METADATA_NAME in names:
+            return ""
+        try:
+            record = build_record(
+                job,
+                self.host,
+                plugin_version=PLUGIN_VERSION,
+                history=[history_entry("submitted", stamped=False, note=job.note)],
+                stable=True,
+            )
+            handle, path = tempfile.mkstemp(prefix="moleditpy_job_", suffix=".json")
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(dumps(record))
+            return path
+        except (OSError, TypeError, ValueError):
+            return ""
+
+    def untracked(self, known, include_finished=False):
         """The server's unfinished jobs that are not in ``known`` (remote ids).
 
         A job submitted from the web page, or from another computer under
@@ -557,7 +600,12 @@ class JobServerBackend:
         wanted = [
             record
             for record in records
-            if record["id"] not in known and record["state"] not in IMPORT_SKIPPED_STATES
+            if record["id"] not in known
+            and (
+                record["state"] != "UPLOADING"
+                if include_finished
+                else record["state"] not in IMPORT_SKIPPED_STATES
+            )
         ]
         if not wanted:
             return []
@@ -599,6 +647,8 @@ class JobServerBackend:
                 state=state,
                 submitted_at=float(record.get("created_at") or 0.0),
                 started_at=float(record.get("started_at") or 0.0),
+                finished_at=float(record.get("ended_at") or 0.0),
+                rc=record.get("exit_code"),
             )
             result.append(job)
         return result
@@ -627,7 +677,13 @@ class JobServerBackend:
             if "note" in spec:
                 # The server's copy wins: someone may have changed it there, or
                 # in another Job Manager. An older server sends none; keep ours.
-                job.note = str(spec["note"] or "")
+                note = str(spec["note"] or "")
+                if note != job.note:
+                    from .job_metadata import history_entry
+
+                    entry = history_entry("note", note=note, source="Job Server")
+                    job.note_history = [*(job.note_history or []), entry][-500:]
+                job.note = note
             job.last_server_state = remote["state"]
             state = (
                 "HELD"
@@ -746,6 +802,7 @@ class JobServerBackend:
         return self.client.download(job.remote_job_id, relative, target)
 
     def fetch(self, job, directory, patterns):
+        from .job_metadata import is_metadata_name
         from .result_files import matches_pattern
 
         directory = Path(directory)
@@ -753,7 +810,15 @@ class JobServerBackend:
         protected = {os.path.normcase(os.path.realpath(path)) for path in job.input_files if path}
         fetched = []
         for entry in self.files(job):
-            relative = validate_path(entry["path"])
+            relative = validate_path(entry["path"], readable=True)
+            if is_metadata_name(relative) and "/" not in relative:
+                # The records travel with every download, whatever the
+                # patterns say, and are never counted as results.
+                try:
+                    self.fetch_file(job, relative, directory / relative)
+                except Exception:  # noqa: BLE001 - an older server may refuse it
+                    pass
+                continue
             if not patterns or any(matches_pattern(relative, pattern) for pattern in patterns):
                 target = directory / relative
                 if not target.resolve().is_relative_to(directory.resolve()):

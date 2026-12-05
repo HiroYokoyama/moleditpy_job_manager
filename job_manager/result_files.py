@@ -25,8 +25,11 @@ PARTIAL_SUFFIX = ".moleditpy-part"
 #: the log on the host, which is where it belongs.
 def is_plugin_file(name: str, log_file: str = "") -> bool:
     """True for a file this plugin wrote, rather than the calculation."""
+    from .job_metadata import is_metadata_name
     from .models import STARTED_NAME
 
+    if is_metadata_name(name):
+        return True
     leaf = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
     log_leaf = (log_file or "").replace("\\", "/").rsplit("/", 1)[-1]
     if log_leaf and leaf in (log_leaf, f"{log_leaf}.err"):
@@ -271,7 +274,35 @@ def fetch_results(
             logging.warning("Job Manager: could not download %s", name)
             continue
         downloaded.append(target)
+    _fetch_paperwork(transport, job, local_dir, names)
     return downloaded
+
+
+def _fetch_paperwork(
+    transport: Transport, job: Job, local_dir: str, already: Sequence[str]
+) -> None:
+    """Bring the job record and the sentinel along with every download.
+
+    Whatever the fetch patterns say: they are what lets a results folder be
+    turned back into a job list later, by someone who no longer has this one.
+    Neither is a result, so neither is counted as one; a host that has no
+    record (a job from before records existed) is not an error.
+    """
+    from .job_metadata import metadata_name_for
+    from .runner import sentinel_for
+
+    for name in (metadata_name_for(job), sentinel_for(job)):
+        if not name or name in already:
+            continue
+        try:
+            _download_atomic(
+                transport,
+                remote_paths.join(job.remote_dir, name),
+                os.path.join(local_dir, name),
+                local_dir,
+            )
+        except (TransportError, OSError):
+            logging.debug("Job Manager: no %s to bring along for %s", name, job.name)
 
 
 def _inside_directory(root: str, path: str) -> bool:
