@@ -1141,6 +1141,125 @@ class JobService(QObject):
             run_async(self.pool, work, on_success=done, on_error=failed, quiet=True, owner=owner)
         return len(hosts)
 
+    def write_records(
+        self,
+        jobs: Sequence[Job],
+        to_hosts: bool,
+        on_done: Callable[[Dict[str, int]], None],
+        on_error: Optional[Callable[[str], None]] = None,
+        owner=None,
+        *,
+        to_results: bool = True,
+        other_dir: str = "",
+    ) -> None:
+        """Write each job's record into its folders, from a job list.
+
+        For jobs submitted before records existed, or a list kept from another
+        computer: the list is then the only copy of who ran what, where and
+        why, and this puts it beside the files it describes. Into each job's
+        local results folder that exists, and, with ``to_hosts``, into its
+        directory on the host -- one connection per host, a host that cannot
+        be reached counted rather than stopping the rest. A Job Server writes
+        its own record; only its results folder here is written.
+
+        ``other_dir`` is a folder the results were moved to since: each job
+        is matched to its folder in there (see ``locate_job_folder``), and one
+        that matches nothing has its record put in ``other_dir`` itself under
+        a name of its own.
+
+        ``on_done`` receives counts: ``local``, ``remote``, ``other``,
+        ``unmatched``, ``failed``, ``skipped``.
+        """
+        from . import PLUGIN_VERSION
+        from .job_metadata import (
+            FolderIndex,
+            history_entry,
+            locate_job_folder,
+            write_local_record,
+        )
+        from .runner import probe_execution, write_job_record
+
+        snapshot = [Job.from_dict(job.to_dict()) for job in jobs]
+        hosts = dict(self.store.hosts)
+
+        def work() -> Dict[str, int]:
+            counts = {
+                "local": 0,
+                "remote": 0,
+                "other": 0,
+                "unmatched": 0,
+                "failed": 0,
+                "skipped": 0,
+            }
+            entry = history_entry("recorded", source="job list")
+            index = FolderIndex(other_dir) if other_dir and os.path.isdir(other_dir) else None
+            by_host: Dict[str, List[Job]] = {}
+            for job in snapshot:
+                host = hosts.get(job.host_id)
+                wrote = False
+                if index is not None:
+                    folder = locate_job_folder(job, index)
+                    try:
+                        write_local_record(
+                            job,
+                            host,
+                            folder or index.root,
+                            [entry],
+                            PLUGIN_VERSION,
+                            per_job_name=not folder,
+                        )
+                        counts["other" if folder else "unmatched"] += 1
+                        wrote = True
+                    except OSError:
+                        counts["failed"] += 1
+                if to_results and job.local_dir and os.path.isdir(job.local_dir):
+                    try:
+                        write_local_record(job, host, job.local_dir, [entry], PLUGIN_VERSION)
+                        counts["local"] += 1
+                        wrote = True
+                    except OSError:
+                        logging.info("Job Manager: no record written in %s", job.local_dir)
+                        counts["failed"] += 1
+                if (
+                    to_hosts
+                    and host is not None
+                    and not host.is_job_server
+                    and job.remote_dir
+                    and job.remote_job_id
+                ):
+                    by_host.setdefault(host.id, []).append(job)
+                elif not wrote:
+                    counts["skipped"] += 1
+            for host_id, host_jobs in by_host.items():
+                host = hosts[host_id]
+                try:
+                    transport = self.transport_for(host)
+                except Exception:  # noqa: BLE001 - one host must not stop the others
+                    counts["failed"] += len(host_jobs)
+                    continue
+                try:
+                    for job in host_jobs:
+                        try:
+                            execution = probe_execution(transport, host, job)
+                            if not execution:
+                                # The directory is gone from the host.
+                                counts["failed"] += 1
+                                continue
+                            write_job_record(transport, host, job, [entry], execution)
+                            counts["remote"] += 1
+                        except Exception:  # noqa: BLE001 - e.g. a directory since deleted
+                            logging.info(
+                                "Job Manager: no record written for %s on %s", job.name, host.name
+                            )
+                            counts["failed"] += 1
+                finally:
+                    transport.close()
+            return counts
+
+        run_async(
+            self.pool, work, on_success=on_done, on_error=on_error or self.error.emit, owner=owner
+        )
+
     def restore_from_host(
         self,
         host: HostProfile,

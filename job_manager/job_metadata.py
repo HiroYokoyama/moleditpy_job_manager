@@ -272,6 +272,86 @@ def read_file(path: str, expected: str = FORMAT) -> Optional[Dict[str, Any]]:
         return None
 
 
+def write_local_record(
+    job: Job,
+    host,
+    directory: str,
+    events: Iterable[Dict[str, Any]] = (),
+    plugin_version: str = "",
+    per_job_name: bool = False,
+) -> str:
+    """Write (or extend) the record in a folder on this machine; its path.
+
+    For a results folder: the same record the host keeps, so the folder can
+    be turned back into a job list without the host. Merged with any record
+    already there, and replaced in one rename.
+
+    ``per_job_name`` names the file after the job even where the shared name
+    would do: for a folder that collects the records of many jobs.
+    """
+    name = (
+        f"{METADATA_PREFIX}_{sanitize_name(job.id, fallback='job')}.json"
+        if per_job_name
+        else metadata_name_for(job)
+    )
+    path = os.path.join(directory, name)
+    record = build_record(
+        job,
+        host,
+        plugin_version=plugin_version,
+        history=events,
+        previous=read_file(path),
+    )
+    staging = f"{path}.{os.getpid()}.tmp"
+    with open(staging, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(dumps(record))
+    os.replace(staging, path)
+    return path
+
+
+class FolderIndex:
+    """Where every folder name and file name occurs under one root.
+
+    Walked once, so matching a thousand jobs against a folder does not walk
+    it a thousand times.
+    """
+
+    def __init__(self, root: str, max_depth: int = 4, max_dirs: int = 5000) -> None:
+        self.root = os.path.abspath(root)
+        self.by_name: Dict[str, str] = {}
+        self.by_file: Dict[str, str] = {}
+        base_depth = self.root.rstrip(os.sep).count(os.sep)
+        for seen, (directory, subdirectories, names) in enumerate(os.walk(self.root)):
+            if seen >= max_dirs:
+                break
+            subdirectories[:] = sorted(name for name in subdirectories if not name.startswith("."))
+            if directory.rstrip(os.sep).count(os.sep) - base_depth >= max_depth:
+                subdirectories[:] = []
+            if directory != self.root:
+                self.by_name.setdefault(os.path.basename(directory), directory)
+            for name in names:
+                self.by_file.setdefault(name, directory)
+
+
+def locate_job_folder(job: Job, index: "FolderIndex") -> str:
+    """The folder in ``index`` that holds this job's results, or "".
+
+    For results that were moved after downloading: a folder with the same
+    name as the one the job downloaded into, else one that holds a file of
+    the same name as one it downloaded. A file name shared by many jobs
+    (``mol.out`` everywhere) is a guess, so the folder name is tried first.
+    """
+    if job.local_dir:
+        wanted = os.path.basename(os.path.normpath(job.local_dir))
+        if wanted in index.by_name:
+            return index.by_name[wanted]
+    for path in job.downloaded_files or []:
+        found = index.by_file.get(os.path.basename(path or ""))
+        if found:
+            return found
+    return ""
+
+
 def note_history(record: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Every note the job has had, oldest first, from either record."""
     entries = (record or {}).get("history") or []
@@ -357,6 +437,7 @@ def _match_host(record, server, hosts: Dict[str, Any]):
 __all__ = [
     "FORMAT",
     "FORMAT_VERSION",
+    "FolderIndex",
     "METADATA_NAME",
     "METADATA_PREFIX",
     "SERVER_FORMAT",
@@ -367,9 +448,11 @@ __all__ = [
     "history_entry",
     "is_metadata_name",
     "job_from_records",
+    "locate_job_folder",
     "metadata_name_for",
     "note_history",
     "parse",
     "read_file",
+    "write_local_record",
     "this_machine",
 ]

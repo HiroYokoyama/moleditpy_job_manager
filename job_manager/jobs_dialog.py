@@ -244,6 +244,7 @@ class JobsDialog(QDialog):
             "_open_job_ssh_terminal": self._open_job_ssh_terminal,
             "_rebuild_from_folder": self._rebuild_from_folder,
             "_restore_from_host": self._restore_from_host,
+            "_write_job_records": self._write_job_records,
             "_recheck_selected": self._recheck_selected,
             "_refresh_now": self._refresh_now,
             "_reload_jobs": self._reload_jobs,
@@ -274,6 +275,7 @@ class JobsDialog(QDialog):
                     "archive",
                     "rebuild",
                     "restore_host",
+                    "write_records",
                     None,
                     "save_as",
                     "convert",
@@ -546,6 +548,9 @@ class JobsDialog(QDialog):
         states = {
             "new": not reconstructed,
             "restore_host": live and bool(self.service.store.hosts),
+            # Any list, the archive included: it writes beside the files and
+            # leaves the list itself as it is.
+            "write_records": self.model.rowCount() > 0,
             "ssh_terminal": any(supports_ssh(host) for host in self.service.store.hosts.values()),
             "file_browser": any(
                 not host.is_job_server for host in self.service.store.hosts.values()
@@ -1520,6 +1525,63 @@ class JobsDialog(QDialog):
             QMessageBox.warning(self, "Rebuild from folder", f"Could not read {folder}:\n{message}")
 
         run_async(self.service.pool, work, on_success=done, on_error=failed, owner=self)
+
+    def _jobs_for_records(self):
+        """The selected jobs, or every job shown when none is selected."""
+        model = self.table.selectionModel()
+        rows = model.selectedRows() if model else []
+        jobs = [self.model.job_at(self.proxy.mapToSource(row).row()) for row in rows]
+        jobs = [job for job in jobs if job is not None]
+        if jobs:
+            return jobs, True
+        everything = [self.model.job_at(row) for row in range(self.model.rowCount())]
+        return [job for job in everything if job is not None], False
+
+    def _write_job_records(self) -> None:
+        from .write_records_dialog import WriteRecordsDialog
+
+        jobs, selected = self._jobs_for_records()
+        if not jobs:
+            return
+        store = self.service.store
+        dialog = WriteRecordsDialog(
+            len(jobs), selected, str(store.get_pref("last_records_dir", "") or ""), self
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        other = dialog.other_dir()
+        if other:
+            store.set_pref("last_records_dir", other)
+        self._set_action_busy("write_records", True)
+        self._append_message(f"Writing records for {len(jobs)} job(s)...")
+
+        def done(counts) -> None:
+            self._set_action_busy("write_records", False)
+            parts = [
+                f"{counts['local']} in results folders" if counts["local"] else "",
+                f"{counts['remote']} on hosts" if counts["remote"] else "",
+                f"{counts['other']} in the chosen folder's job folders" if counts["other"] else "",
+                f"{counts['unmatched']} unmatched, written in the chosen folder itself"
+                if counts["unmatched"]
+                else "",
+                f"{counts['failed']} could not be written" if counts["failed"] else "",
+                f"{counts['skipped']} had nowhere to go" if counts["skipped"] else "",
+            ]
+            self._append_message("Job records: " + ("; ".join(p for p in parts if p) or "none"))
+
+        def failed(message: str) -> None:
+            self._set_action_busy("write_records", False)
+            QMessageBox.warning(self, "Write Job Records", message)
+
+        self.service.write_records(
+            jobs,
+            dialog.chk_hosts.isChecked(),
+            done,
+            failed,
+            owner=self,
+            to_results=dialog.chk_results.isChecked(),
+            other_dir=other,
+        )
 
     def _restore_from_host(self) -> None:
         """Ask one host for every job it has a record of and take them in."""
