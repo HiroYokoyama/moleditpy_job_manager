@@ -562,6 +562,15 @@ class TestAnInputIsNeverOverwritten(unittest.TestCase):
             fetch_globs=["*.xyz", "*.out"],
         )
 
+    def _results_requested(self):
+        # The job's record and sentinel come along with every download; they
+        # are not results and are tested on their own.
+        return [
+            remote
+            for remote, _local in self.transport.downloads
+            if not runner.is_plugin_file(remote)
+        ]
+
     def test_the_input_file_is_not_downloaded_over(self):
         runner.fetch_results(self.transport, self._job(), self.tmp)
 
@@ -579,9 +588,7 @@ class TestAnInputIsNeverOverwritten(unittest.TestCase):
 
         # The input is counted as present (it is already here), not fetched.
         self.assertEqual(sorted(os.path.basename(p) for p in downloaded), ["mol.out", "mol.xyz"])
-        self.assertEqual(
-            [remote for remote, _local in self.transport.downloads], ["/remote/opt/mol.out"]
-        )
+        self.assertEqual(self._results_requested(), ["/remote/opt/mol.out"])
 
     def test_a_download_whose_only_match_is_the_input_still_counts(self):
         job = self._job()
@@ -589,7 +596,7 @@ class TestAnInputIsNeverOverwritten(unittest.TestCase):
         downloaded = runner.fetch_results(self.transport, job, self.tmp)
 
         self.assertEqual(downloaded, [os.path.join(self.tmp, "mol.xyz")])
-        self.assertEqual(self.transport.downloads, [])
+        self.assertEqual(self._results_requested(), [])
 
     def test_the_same_name_elsewhere_is_downloaded_normally(self):
         # Only the job's *own* input is protected, not every file called that.

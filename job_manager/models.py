@@ -235,6 +235,12 @@ def _from_dict(cls: type, data: Dict[str, Any]) -> Any:
     for spec in fields(cls):
         if spec.name not in data:
             continue
+        if spec.name == "note_history":
+            # The one list of records rather than of strings.
+            raw = data[spec.name]
+            if isinstance(raw, list):
+                kwargs[spec.name] = [dict(entry) for entry in raw if isinstance(entry, dict)]
+            continue
         value = _coerce(data[spec.name], _default_of(spec))
         if value is not _NOT_GIVEN:
             kwargs[spec.name] = value
