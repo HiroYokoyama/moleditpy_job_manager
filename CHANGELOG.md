@@ -6,6 +6,12 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.20.1 — 2026-12-08
+
+- Submit window: an input file dropped or picked from disk now fills Memory and CPUs even when it was saved with a byte-order mark (Notepad and many Windows editors) or as UTF-16 ("Unicode"). Before, a `%maxcore` or `%nprocshared` on the first line of such a file was missed, so the job was queued without that request.
+- Gaussian `%CPU=` lists (`0-7`, `0-3,8-11`, `0-14/2`) are counted as cores; `%nprocshared` still takes precedence.
+- ORCA `%maxcore=2000` and `nprocs = 8` spellings are read as well as the space-separated forms.
+
 ## 3.20.0 — 2026-12-05
 
 - Job records: every job folder gets a `.moleditpy_job.json` record beside the sentinel file, holding the job's settings, its host (without credentials), its submitter, the note history and a history of what happened to it. It is written at submission and updated on finish, download, cancel and note changes. Every download also brings the record and the sentinel along, whatever the fetch patterns say.
