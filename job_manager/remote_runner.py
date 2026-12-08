@@ -339,6 +339,9 @@ def build_job_script(
     return "\n".join(lines)
 
 
+#: nvidia-smi, or WSL's copy, which a non-login shell does not have on PATH.
+NVIDIA_SMI_SH = '"$(command -v nvidia-smi 2>/dev/null || echo /usr/lib/wsl/lib/nvidia-smi)"'
+
 #: The GPU half of the helper, one function per line so :func:`force_command`
 #: can carry it too. Variables are prefixed: the runner's own ``want`` and
 #: ``total`` are live around the call. ``pick_gpus <want> <total> <forced>``
@@ -348,7 +351,7 @@ GPU_FUNCTIONS_SH = (
     "\n".join(
         (
             "total_gpus() { _g=$(cat GPUS_NAME 2>/dev/null); "
-            "if [ -z \"$_g\" ]; then _g=$(nvidia-smi -L 2>/dev/null | grep -c '^GPU '); fi; "
+            "if [ -z \"$_g\" ]; then _g=$(NVIDIA_SMI -L 2>/dev/null | grep -c '^GPU '); fi; "
             'case "$_g" in \'\'|*[!0-9]*) echo 0 ;; *) echo "$_g" ;; esac; }',
             "job_gpus() { _g=$(awk '/^GPUS_TAG /{print $3; exit}' \"$1\" 2>/dev/null); "
             'case "$_g" in \'\'|*[!0-9]*) echo 0 ;; *) echo "$_g" ;; esac; }',
@@ -364,6 +367,7 @@ GPU_FUNCTIONS_SH = (
     .replace("GPUS_NAME", GPUS_NAME)
     .replace("GPUS_TAG", GPUS_TAG)
     .replace("GPU_DIR", GPU_DIR)
+    .replace("NVIDIA_SMI", NVIDIA_SMI_SH)
 )
 
 
@@ -1068,7 +1072,7 @@ MEMORY_TOTAL_SH = (
 PROBE_RESOURCES = (
     f"{CORE_COUNT_SH}; {MEMORY_TOTAL_SH}; "
     "t=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null); "
-    "g=$(nvidia-smi -L 2>/dev/null | grep -c '^GPU '); "
+    f"g=$({NVIDIA_SMI_SH} -L 2>/dev/null | grep -c '^GPU '); "
     'echo "cores=${c:-0} threads=${t:-0} memory=${m:-0} gpus=${g:-0}"'
 )
 

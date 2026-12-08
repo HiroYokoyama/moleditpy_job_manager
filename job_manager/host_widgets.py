@@ -262,6 +262,20 @@ GRAPH_MEMORY = QColor(CY_ACCENT2)
 GRAPH_GPU = QColor(CY_PURPLE)
 
 
+def _cap_color(color: QColor) -> QColor:
+    """The bright edge on top of a bar: lighter, but still its own hue.
+
+    ``lighter()`` on a colour already at full value (the GPU purple) can only
+    drop saturation, and the edge came out white. Keeping 65% of it is about
+    what green keeps anyway.
+    """
+    cap = QColor(color).lighter(150)
+    floor = int(color.hsvSaturation() * 0.65)
+    if cap.hsvSaturation() < floor:
+        cap.setHsv(color.hsvHue(), floor, cap.value(), cap.alpha())
+    return cap
+
+
 def primary_state_word(job) -> str:
     """What a card calls a job that is not active any more: a lowercase word,
     not the state name -- "FAILED" beside a machine name reads as the
@@ -333,8 +347,7 @@ class Meter(QWidget):
             painter.setBrush(self.color)
             painter.drawRoundedRect(filled, radius, radius)
 
-            cap = QColor(self.color).lighter(150)
-            painter.setBrush(cap)
+            painter.setBrush(_cap_color(self.color))
             top = QRectF(filled)
             top.setHeight(min(3.0, filled.height()))
             painter.drawRoundedRect(top, 1.5, 1.5)
