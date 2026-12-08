@@ -6,6 +6,10 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.21.2 — 2026-12-09
+
+- The helper queue (bash and PowerShell) honours a request for 0 CPUs, as a Job Server already did. Such a job reserves no cores and starts even while every core is taken; a GPU job with 0 CPUs still waits for its GPU. Before, 0 was counted as one core, so a GPU job or a job that only waits sat behind a calculation holding the whole machine. Entries without a core count still mean one core.
+
 ## 3.21.1 — 2026-12-09
 
 - The local API and `moleditpy-job submit --gpus N` can request NVIDIA GPUs, as the submit window's GPUs field does. `/ping` lists `gpus` among the submit fields. As in the submit window, a request above a helper host's typed-in GPU budget is refused. A Job Server 1.10 or later reserves them, and an older one refuses before anything is uploaded.

@@ -32,6 +32,7 @@ from .remote_runner import (
     AFTER_TAG,
     CORES_NAME,
     CORES_TAG,
+    entry_cores,
     FORCED,
     NOT_QUEUED,
     VERSION_NAME,
@@ -150,7 +151,7 @@ def build_job_script(
     lines = [f"{PRIORITY_TAG} {validate_priority(priority)}"]
     if job_name:
         lines.append("# MoleditPy job: " + " ".join(str(job_name).splitlines()))
-    lines.append(f"{CORES_TAG} {max(1, int(cores or 1))}")
+    lines.append(f"{CORES_TAG} {entry_cores(cores)}")
     if int(memory_mb or 0) > 0:
         lines.append(f"{MEMORY_TAG} {int(memory_mb)}")
     if int(gpus or 0) > 0:
@@ -255,7 +256,8 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "",
             "function Get-JobCores($path) {",
             f"    $v = Get-Header $path {ps_quote(CORES_TAG)}",
-            "    if ($v -match '^\\d+$' -and [int]$v -gt 0) { return [int]$v }",
+            "    # 0 is a request for no cores; only a missing or garbled count is one.",
+            "    if ($v -match '^\\d+$') { return [int]$v }",
             "    return 1",
             "}",
             "",
@@ -765,7 +767,7 @@ def queue_detail_command(directory: str) -> str:
         'if ($v) { "limit $n $v" } }; '
         "foreach ($d in @('running','held','queue')) { "
         "foreach ($f in @(Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue)) { "
-        "$c = 0; $m = 0; $p = 0; $g = 0; "
+        "$c = 1; $m = 0; $p = 0; $g = 0; "
         "foreach ($line in (Get-Content -LiteralPath $f.FullName -ErrorAction SilentlyContinue)) { "
         f"if ($line.StartsWith({cores_tag})) {{ $v = $line.Substring({len(CORES_TAG)}).Trim(); "
         r"if ($v -match '^\d+$') { $c = [int]$v } }; "

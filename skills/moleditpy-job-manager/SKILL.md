@@ -142,8 +142,9 @@ Rules that keep a submission correct:
   free GPUs through `CUDA_VISIBLE_DEVICES`, and a job without `--gpus`
   gets none.
 - A job that asks for nothing waits for nothing. On a Job Server host,
-  `--cpus 0 --memory 0` reserves no budget, so the job starts at once
-  even when the budget is fully reserved — the shape for a test or check
+  and from 3.21.2 on a helper-queue host, `--cpus 0 --memory 0` reserves
+  no budget, so the job starts at once even when the budget is fully
+  reserved (a GPU job with `--cpus 0 --gpus 1` still waits for its GPU) — the shape for a test or check
   script, or one that only waits for something else. It still counts
   toward the owner's active-job limit on the server, and a hold, a
   paused server or an After condition still holds it back.

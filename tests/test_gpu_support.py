@@ -52,6 +52,34 @@ class TestTheHelperProtocol(unittest.TestCase):
             "/opt/jobs/x", "run.sh", "job.log", entry="job_0001_a.sh", directory="/r", **kwargs
         )
 
+    def test_both_flavours_record_zero_cores_and_default_to_one(self):
+        for flavour in (remote_runner, remote_runner_ps):
+            with self.subTest(flavour=flavour.__name__):
+                self.assertIn(
+                    f"{remote_runner.CORES_TAG} 0", self.entry(flavour, cores=0).splitlines()
+                )
+                self.assertIn(f"{remote_runner.CORES_TAG} 1", self.entry(flavour).splitlines())
+
+    def test_both_flavours_read_zero_cores_as_none(self):
+        bash = remote_runner.build_runner_script("/r")
+        self.assertNotIn('positive "$(header "$1" \'# moleditpy-cores:\')" 1', bash)
+        ps = remote_runner_ps.build_runner_script("C:\\r")
+        self.assertIn("if ($v -match '^\\d+$') { return [int]$v }", ps)
+
+    def test_the_queue_report_keeps_zero_cores(self):
+        detail = remote_runner.parse_queue_detail(
+            "entry queue job_0001_abc123.sh 0 1024 0 1\nentry running job_0002_def456.sh\n"
+        )
+        self.assertEqual(detail["waiting"][0]["cores"], 0)
+        self.assertEqual(detail["running"][0]["cores"], 1)
+
+    def test_requested_cores_honours_an_explicit_zero(self):
+        from job_manager.schedulers.base import requested_cores
+
+        self.assertEqual(requested_cores(SubmitPreset(cpus_per_task=0, ntasks=4)), 0)
+        self.assertEqual(requested_cores(SubmitPreset(cpus_per_task=2, ntasks=3)), 6)
+        self.assertEqual(requested_cores(SubmitPreset()), 1)
+
     def test_both_flavours_tag_the_request(self):
         for flavour in (remote_runner, remote_runner_ps):
             with self.subTest(flavour=flavour.__name__):
@@ -166,7 +194,7 @@ class TestTheRunnerReallyHandsOutDevices(unittest.TestCase):
                 process.kill()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def enqueue(self, job_id, seconds, gpus=0):
+    def enqueue(self, job_id, seconds, gpus=0, cores=1):
         job_dir = os.path.join(self.jobs, job_id).replace("\\", "/")
         os.makedirs(job_dir, exist_ok=True)
         with open(os.path.join(job_dir, "run.sh"), "w", encoding="utf-8", newline="\n") as handle:
@@ -188,7 +216,7 @@ class TestTheRunnerReallyHandsOutDevices(unittest.TestCase):
             entry=entry,
             directory=self.dir,
             job_name=job_id,
-            cores=1,
+            cores=cores,
             gpus=gpus,
         )
         temp = os.path.join(self.dir, "tmp", entry)
@@ -196,7 +224,9 @@ class TestTheRunnerReallyHandsOutDevices(unittest.TestCase):
             handle.write(script)
         os.replace(temp, os.path.join(self.dir, "queue", entry))
 
-    def run_all(self, timeout=30.0):
+    # Returns as soon as every job is done; the deadline only matters when Git
+    # Bash, starting each process slowly under a parallel run, falls behind.
+    def run_all(self, timeout=90.0):
         process = subprocess.Popen(
             [BASH, self.script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
@@ -238,6 +268,23 @@ class TestTheRunnerReallyHandsOutDevices(unittest.TestCase):
         self.assertIn(self.devices("c"), {"0", "1"})
         # A job that reserved nothing is not pinned to nothing.
         self.assertEqual(self.devices("plain"), "unset")
+
+    def test_a_zero_core_gpu_job_starts_while_every_core_is_taken(self):
+        # The shape of a CUDA job beside a CPU calculation holding the machine:
+        # it used to count as one core and wait for the whole calculation.
+        with open(os.path.join(self.dir, remote_runner.CORES_NAME), "w", newline="\n") as handle:
+            handle.write("2\n")
+        # Long enough that Git Bash's slow process start cannot outlast it.
+        self.enqueue("busy", 6.0, cores=2)
+        self.enqueue("gpu", 0.2, gpus=1, cores=0)
+        self.enqueue("cpu", 0.2, cores=1)
+
+        self.run_all()
+
+        self.assertLess(self.stamp("gpu", "started.txt"), self.stamp("busy", "ended.txt"))
+        self.assertEqual(self.devices("gpu"), "0")
+        # A one-core job still waits for its core.
+        self.assertGreaterEqual(self.stamp("cpu", "started.txt"), self.stamp("busy", "ended.txt"))
 
     def test_a_two_gpu_job_gets_both(self):
         self.enqueue("both", 0.2, gpus=2)

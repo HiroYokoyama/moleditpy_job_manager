@@ -139,7 +139,12 @@ def requested_cores(preset) -> int:
     The helper queue schedules on this number: a job starts when that many
     cores are free, so it is the request that decides what runs alongside what
     on a machine with no queue of its own.
+
+    An explicit 0 CPUs asks for none: a job that only waits, or a GPU job
+    whose work is on the device, starts even while every core is taken.
     """
+    if int(preset.cpus_per_task if preset.cpus_per_task is not None else 1) == 0:
+        return 0
     return max(1, int(preset.ntasks or 1)) * max(1, int(preset.cpus_per_task or 1))
 
 
