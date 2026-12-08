@@ -100,6 +100,16 @@ CORES_NAME = "cores"
 #: Header line by which a job asks for cores.
 CORES_TAG = "# moleditpy-cores:"
 
+
+def entry_cores(cores) -> int:
+    """The core count written into a queue entry.
+
+    0 is a request for none, and both helpers honour it; only a missing count
+    means the old default of one core.
+    """
+    return 1 if cores is None else max(0, int(cores))
+
+
 #: Holds the megabytes of memory the runner may hand out. Absent means the
 #: machine's own total; 0 means do not schedule on memory at all.
 MEMORY_NAME = "memory"
@@ -315,7 +325,7 @@ def build_job_script(
     lines.append(f"{PRIORITY_TAG} {validate_priority(priority)}")
     if job_name:
         lines.append("# MoleditPy job: " + " ".join(str(job_name).splitlines()))
-    lines.append(f"{CORES_TAG} {max(1, int(cores or 1))}")
+    lines.append(f"{CORES_TAG} {entry_cores(cores)}")
     # Only when there is one: a job with no memory request waits for no memory,
     # which is what a blank field in the wizard has always meant.
     if int(memory_mb or 0) > 0:
@@ -451,7 +461,11 @@ queue_order() {{
   done | sort -k1,1nr -k2,2n -k3,3 | awk '{{print $3}}'
 }}
 
-job_cores() {{ positive "$(header "$1" '{CORES_TAG}')" 1; }}
+# 0 is a request for no cores at all; only a missing or garbled count is one.
+job_cores() {{
+  c=$(header "$1" '{CORES_TAG}')
+  case "$c" in ''|*[!0-9]*) echo 1 ;; *) echo $((10#$c)) ;; esac
+}}
 
 # 0 when the job asked for none, which is what a blank Memory field means.
 job_memory() {{
@@ -933,7 +947,7 @@ def queue_detail_command(directory: str) -> str:
     limits = " ".join((SLOTS_NAME, CORES_NAME, MEMORY_NAME, GPUS_NAME))
     awk = (
         f"awk '/^{CORES_TAG}/{{c=$3}} /^{MEMORY_TAG}/{{m=$3}} /^{PRIORITY_TAG}/{{p=$3}} "
-        f"/^{GPUS_TAG}/{{g=$3}} END{{print c+0, m+0, p+0, g+0}}'"
+        f'/^{GPUS_TAG}/{{g=$3}} END{{print (c==""?1:c+0), m+0, p+0, g+0}}\''
     )
     return (
         f"cd {quote(directory)} 2>/dev/null || exit 0; "
@@ -976,7 +990,9 @@ def parse_queue_detail(stdout: str) -> dict:
                 "entry": parts[2],
                 "sequence": sequence,
                 "job_id": job_id,
-                "cores": max(1, numbers[0]),
+                # 0 is a job that asked for no cores; a report without the
+                # field at all is the old default of one.
+                "cores": numbers[0] if len(parts) > 3 and parts[3].isdigit() else 1,
                 "memory_mb": numbers[1],
                 "priority": (
                     int(parts[5])

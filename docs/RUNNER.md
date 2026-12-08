@@ -153,6 +153,10 @@ runner learns what the job wants, read with one `sed`. The exit code goes to
 `status/` because the runner has no other way to learn it: the wrapper's own
 sentinel lives in the job directory, which the runner never reads.
 
+`moleditpy-cores: 0` asks for no cores: the job starts even while every core is
+reserved, which is what a job that only waits, or a GPU job whose work is on the
+device, needs. A missing or unreadable count still means one core.
+
 `moleditpy_run.sh` is exactly the wrapper the no-queue scheduler builds — same
 `.moleditpy_rc` sentinel, same signal traps. Completion is therefore detected
 the same way for every backend; see
