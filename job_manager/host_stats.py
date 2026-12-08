@@ -18,6 +18,11 @@ from typing import Optional
 
 from .remote_runner import CORE_COUNT_SH
 
+#: One line per NVIDIA GPU: index, utilization %, memory used and total (MB).
+GPU_QUERY = (
+    "--query-gpu=index,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits"
+)
+
 #: The two /proc/stat sums (busy, total), printed with %.0f -- never a bare
 #: print. The cpu line counts jiffies on every logical CPU since boot, so on a
 #: 16-thread host the total passes 2^31 after about 15 days up, and mawk 1.3.4
@@ -79,7 +84,11 @@ POSIX_COMMAND = (
     'else if (f) printf "mem_free=%d\\n", int(f/1024)}\' /proc/meminfo; '
     "elif command -v sysctl >/dev/null 2>&1; then "
     "echo mem_total=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 )); "
-    "fi"
+    "fi; "
+    # NVIDIA only. WSL keeps nvidia-smi outside PATH in a non-login shell.
+    "smi=$(command -v nvidia-smi 2>/dev/null || ls /usr/lib/wsl/lib/nvidia-smi 2>/dev/null); "
+    'if [ -n "$smi" ]; then "$smi" ' + GPU_QUERY + " 2>/dev/null | sed 's/ //g; s/^/gpu=/'; fi; "
+    "true"
 )
 
 #: PowerShell, for the native Windows host. TotalVisibleMemorySize and
@@ -98,7 +107,14 @@ POWERSHELL_COMMAND = (
     'Write-Output "threads=$threads"; '
     'Write-Output "mem_total=$([int]($os.TotalVisibleMemorySize/1024))"; '
     'Write-Output "mem_free=$([int]($os.FreePhysicalMemory/1024))"; '
-    'Write-Output "load=$([math]::Round($cpu.Average * $threads / 100, 2))"'
+    'Write-Output "load=$([math]::Round($cpu.Average * $threads / 100, 2))"; '
+    # The driver installs nvidia-smi in System32; older ones only under NVSMI.
+    "$smi = (Get-Command nvidia-smi -ErrorAction SilentlyContinue | Select-Object -First 1).Source; "
+    "if (-not $smi) { $p = Join-Path $env:ProgramFiles 'NVIDIA Corporation\\NVSMI\\nvidia-smi.exe'; "
+    "if (Test-Path $p) { $smi = $p } }; "
+    "if ($smi) { & $smi "
+    + GPU_QUERY
+    + " 2>$null | ForEach-Object { 'gpu=' + ($_ -replace ' ', '') } }"
 )
 
 
@@ -130,6 +146,12 @@ class HostStats:
     #: The server's advisory CPU budget and how much of it running jobs hold.
     budget_cpus: int = 0
     reserved_cpus: int = 0
+    #: One ``(utilization percent or None, memory used MB, memory total MB)``
+    #: per NVIDIA GPU, empty on a host without one.
+    gpu_usage: tuple = ()
+    #: A Job Server's GPU budget and how many of them running jobs hold.
+    budget_gpus: int = 0
+    reserved_gpus: int = 0
     #: Empty when the sample was taken; otherwise why it was not.
     error: str = ""
 
@@ -173,6 +195,14 @@ class HostStats:
         return min(1.0, max(0.0, self.load[0] / denominator))
 
     @property
+    def gpu_fraction(self) -> Optional[float]:
+        """Mean utilization of the GPUs that report one, as 0..1; None without."""
+        values = [gpu[0] for gpu in self.gpu_usage if gpu[0] is not None]
+        if not values:
+            return None
+        return min(1.0, max(0.0, sum(values) / len(values) / 100.0))
+
+    @property
     def summary(self) -> str:
         """One line, for the panel and for a tooltip."""
         if self.error:
@@ -195,6 +225,11 @@ class HostStats:
             # Used is unknown on a host with no MemAvailable (macOS, and some
             # containers). Saying "0.0 of 15.6 GB" would be a made-up number.
             parts.append(f"{self.mem_total_mb / 1024:.1f} GB total")
+        if self.gpu_fraction is not None:
+            count = len(self.gpu_usage)
+            parts.append(
+                f"GPU {self.gpu_fraction * 100:.0f}%" + (f" ({count} GPUs)" if count > 1 else "")
+            )
         if self.queue_text:
             parts.append(self.queue_text)
         return ", ".join(parts) or "no answer"
@@ -215,6 +250,29 @@ def _count(value) -> Optional[int]:
 
 def _megabytes(value) -> int:
     return int(value) if type(value) in (int, float) and value > 0 else 0
+
+
+def _gpu_usage(readings) -> tuple:
+    """The server's ``gpu_usage`` list as HostStats tuples; junk entries are dropped."""
+    if not isinstance(readings, list):
+        return ()
+
+    def number(value):
+        if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+            return value
+        return None
+
+    usage = []
+    for reading in readings:
+        if isinstance(reading, dict):
+            usage.append(
+                (
+                    number(reading.get("utilization_percent")),
+                    int(number(reading.get("memory_used_mb")) or 0),
+                    int(number(reading.get("memory_total_mb")) or 0),
+                )
+            )
+    return tuple(usage)
 
 
 def from_server(resources) -> HostStats:
@@ -238,6 +296,9 @@ def from_server(resources) -> HostStats:
         queue_paused=resources.get("paused") is True,
         budget_cpus=_count(resources.get("cpus")) or 0,
         reserved_cpus=_count(resources.get("reserved_cpus")) or 0,
+        gpu_usage=_gpu_usage(resources.get("gpu_usage")),
+        budget_gpus=_count(resources.get("gpus")) or 0,
+        reserved_gpus=_count(resources.get("reserved_gpus")) or 0,
     )
 
 
@@ -257,6 +318,19 @@ def _first_number(text: str) -> Optional[float]:
         return value if math.isfinite(value) and value >= 0 else None
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _gpu_line(value: str) -> Optional[tuple]:
+    """``index,util,used,total`` from nvidia-smi; ``[N/A]`` utilization is None."""
+    fields = value.split(",")
+    if len(fields) < 4 or _first_number(fields[0]) is None:
+        return None
+    util = _first_number(fields[1])
+    return (
+        min(100.0, util) if util is not None else None,
+        int(_first_number(fields[2]) or 0),
+        int(_first_number(fields[3]) or 0),
+    )
 
 
 def parse(text: str) -> HostStats:
@@ -289,6 +363,10 @@ def parse(text: str) -> HostStats:
         elif key == "mem_free":
             number = _first_number(value)
             stats.mem_free_mb = int(number) if number else 0
+        elif key == "gpu":
+            gpu = _gpu_line(value)
+            if gpu is not None:
+                stats.gpu_usage += (gpu,)
     # A host with no /proc/stat reports no instantaneous CPU at all, and the
     # meter would read zero on a busy machine. Its 1-minute average is the
     # closest true reading, so the meter borrows it.
@@ -334,5 +412,6 @@ def server_status(resources, stats: bool = True) -> dict:
             "mem_total_mb": total,
             "mem_free_mb": total - used if total is not None and used is not None else None,
             "mem_used_mb": used,
+            "gpu_usage": [list(gpu) for gpu in _gpu_usage(resources.get("gpu_usage"))],
         }
     return report

@@ -124,6 +124,7 @@ def host_payload(host: HostProfile) -> Dict[str, Any]:
         "max_concurrent": int(host.max_concurrent),
         "runner_cores": host.runner_cores,
         "runner_memory_mb": host.runner_memory_mb,
+        "runner_gpus": host.runner_gpus,
         "runner_detect": bool(host.runner_detect),
     }
 
@@ -660,7 +661,7 @@ class JobApi:
         host = self._usable_host(host_ref)
         if not host.uses_remote_runner:
             raise ApiError(409, "Queue controls require the built-in helper queue")
-        allowed = {"paused", "max_concurrent", "runner_cores", "runner_memory_mb"}
+        allowed = {"paused", "max_concurrent", "runner_cores", "runner_memory_mb", "runner_gpus"}
         if not body or set(body) - allowed:
             raise ApiError(400, "Give paused and/or helper resource limits")
         if "paused" in body and len(body) > 1:

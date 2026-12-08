@@ -76,8 +76,9 @@ status/     the exit code the runner observed         (kept)
 pids/       the wrapper pid of each running job
 forced/     pending forced starts waiting for a predecessor
 priorities/ optional numeric priority overrides for queued entries
+gpu_devices/ the GPU indices each running job was given
 tmp/        scripts mid-upload, before they are moved into queue/
-slots  cores  memory  paused  sequence  runner.version
+slots  cores  memory  gpus  paused  sequence  runner.version
 moleditpy_runner_v<version>.sh
 ```
 
@@ -137,6 +138,7 @@ One self-contained script per job:
 # moleditpy-priority: 0
 # moleditpy-cores: 8
 # moleditpy-memory: 24000
+# moleditpy-gpus: 1
 # moleditpy-after: a1b2c3d4e5f6
 # moleditpy-require-success: 1
 cd /home/you/moleditpy_jobs/20260814_101500_opt_a1b2c3d4e5f6 || exit 1
@@ -199,7 +201,7 @@ for ever.
 
 **dispatch** — if `paused` exists, do nothing. Otherwise walk `queue/` by descending
 priority and ascending submission sequence. Start an entry only if the job count is under `slots`, its cores fit,
-and its memory fits. Claiming is the `mv` into `running/`.
+its memory fits, and enough GPUs are free. Claiming is the `mv` into `running/`.
 
 **exit** — the moment nothing is running and nothing is queued, the runner is
 gone. The next submission starts it again. On a shared login node that matters:
@@ -316,12 +318,13 @@ lock is taken, and a submission that cannot be started says so.
 
 ## Scheduling on resources
 
-Two budgets, both defaulting to the machine's real capacity:
+Three budgets, all defaulting to the machine's real capacity:
 
 | Budget | Detected from | The job asks via |
 |---|---|---|
 | `cores` | `lscpu` → `sysctl hw.physicalcpu` → `/proc/cpuinfo` pairs | preset's *CPUs per task* |
 | `memory` | `/proc/meminfo` → `sysctl hw.memsize` | preset's *Memory* |
+| `gpus` | `nvidia-smi -L` (WSL's copy too) | preset's *GPUs* |
 
 An absent file means "ask the machine"; an explicit `0` means "do not schedule
 on this at all". A job that asks for nothing waits for nothing.
@@ -340,6 +343,13 @@ Dispatch follows priority order, with FIFO ties: an entry that does not fit stop
 letting smaller ones past, which would starve anything asking for most of the
 machine. A job asking for more than the machine has is clamped to the whole
 machine, so it runs alone instead of waiting for ever.
+
+**GPUs are held by device, not by sum.** A job that asks for GPUs is given
+the lowest free indices, recorded in `gpu_devices/<entry>` and exported as
+`CUDA_VISIBLE_DEVICES`, so two one-GPU jobs land on different cards. Without
+enough free it waits; a forced start shares the busy ones instead. A job that
+asks for none is not pinned at all: an empty `CUDA_VISIBLE_DEVICES` would hide
+every GPU from it. NVIDIA only.
 
 The limits are re-read every pass, so changing them takes effect without
 restarting anything — which is what **Apply limits now** relies on.

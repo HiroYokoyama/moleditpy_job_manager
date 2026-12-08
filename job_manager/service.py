@@ -954,7 +954,13 @@ class JobService(QObject):
                     self.store.save_settings()
             result["limits"] = {
                 key: getattr(snapshot, key)
-                for key in ("max_concurrent", "runner_cores", "runner_memory_mb", "runner_detect")
+                for key in (
+                    "max_concurrent",
+                    "runner_cores",
+                    "runner_memory_mb",
+                    "runner_gpus",
+                    "runner_detect",
+                )
             }
             on_done(result)
 
@@ -1000,6 +1006,7 @@ class JobService(QObject):
                         "mem_total_mb": sample.mem_total_mb,
                         "mem_free_mb": sample.mem_free_mb,
                         "mem_used_mb": sample.mem_used_mb,
+                        "gpu_usage": [list(gpu) for gpu in sample.gpu_usage],
                     }
                 if host.uses_remote_runner:
                     report["queue"] = runner_queue(transport, host)

@@ -667,6 +667,7 @@ class SubmitDialog(QDialog):
         self.lbl_chain = self.resources.lbl_chain
         self.lbl_scanned = self.resources.lbl_scanned
         self.spin_cpus = self.resources.spin_cpus
+        self.spin_gpus = self.resources.spin_gpus
         self.spin_priority = self.resources.spin_priority
         self.spin_nodes = self.resources.spin_nodes
         self.spin_ntasks = self.resources.spin_ntasks
@@ -1085,6 +1086,7 @@ class SubmitDialog(QDialog):
         cpus = 1 if cpus is None else int(cpus)
         set_spin_value(self.spin_cpus, max(cpus, self.spin_cpus.minimum()), extend=True)
         self.txt_memory.setText(preset.memory)
+        set_spin_value(self.spin_gpus, max(0, int(preset.gpus or 0)), extend=True)
         self._preset_cpus = self.spin_cpus.value()
         self._preset_memory = self.txt_memory.text().strip()
         self._scanned_cpus = 0
@@ -1116,6 +1118,7 @@ class SubmitDialog(QDialog):
             ntasks=int(self.spin_ntasks.value()),
             cpus_per_task=int(self.spin_cpus.value()),
             memory=self.txt_memory.text().strip(),
+            gpus=int(self.spin_gpus.value()),
             priority=(self.spin_priority.value() if host and host.uses_remote_runner else 0),
             modules=[m.strip() for m in self.txt_modules.toPlainText().splitlines() if m.strip()],
             pre_commands=[c.strip() for c in self.txt_pre.toPlainText().splitlines() if c.strip()],
@@ -1198,6 +1201,16 @@ class SubmitDialog(QDialog):
                 f"This job asks for {input_scan.format_memory(wanted_memory)} of memory, but "
                 f"{host.name} has {input_scan.format_memory(memory)} to give.\n\nLower the "
                 "memory, or raise 'Memory available' for this host under Hosts..."
+            )
+        # Unlike cores, none to give is a budget too: the helper would
+        # otherwise start the job on a host without GPUs and CUDA would fail.
+        wanted_gpus = int(preset.gpus or 0)
+        gpus = int(getattr(host, "runner_gpus", 0) or 0)
+        if wanted_gpus > gpus:
+            return (
+                f"This job asks for {wanted_gpus} GPU{'s' if wanted_gpus != 1 else ''}, but "
+                f"{host.name} has {gpus} to give.\n\nLower the GPUs, or raise 'GPUs "
+                "available' for this host under Hosts..."
             )
         return ""
 
@@ -1588,6 +1601,11 @@ class SubmitDialog(QDialog):
             errors.append(
                 f"Memory request {input_scan.format_memory(wanted_memory)} exceeds the server budget of {input_scan.format_memory(memory)}."
             )
+        wanted_gpus = int(preset.gpus or 0)
+        gpus = resources.get("gpus")
+        gpus = gpus if type(gpus) is int and gpus >= 0 else 0
+        if wanted_gpus > gpus:
+            errors.append(f"GPU request {wanted_gpus} exceeds the server budget of {gpus} GPUs.")
         return "\n".join(errors) + (
             "\nAdjust the Resources fields and submit again." if errors else ""
         )

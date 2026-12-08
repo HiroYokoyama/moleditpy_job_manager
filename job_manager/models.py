@@ -312,6 +312,9 @@ class HostProfile:
     #: A second budget beside the cores, because two jobs of 90 GB on a 120 GB
     #: machine must not both start just because the cores happened to be free.
     runner_memory_mb: int = 0
+    #: NVIDIA GPUs the remote runner may hand out, a third budget. 0 means the
+    #: helper hands out none unless :attr:`runner_detect` lets it count them.
+    runner_gpus: int = 0
     #: Let the helper read the machine's own cores and memory instead of using
     #: the two numbers above. Off for a new profile: what a shared login node
     #: reports is the whole machine, not the share you are entitled to, so the
@@ -562,6 +565,11 @@ class SubmitPreset:
     ntasks: int = 1
     cpus_per_task: int = 1
     memory: str = ""
+    #: NVIDIA GPUs the job needs, by count. 0 asks for none, and nothing about
+    #: such a job changes. Which GPUs is the scheduler's choice: SLURM's gres,
+    #: PBS's ngpus, the helper queue and the Job Server each hand the job its
+    #: devices through ``CUDA_VISIBLE_DEVICES``.
+    gpus: int = 0
     modules: List[str] = field(default_factory=list)
     pre_commands: List[str] = field(default_factory=list)
     #: {input} / {stem} / {1} ... are substituted at submit time.

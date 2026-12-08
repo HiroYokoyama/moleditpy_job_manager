@@ -178,6 +178,7 @@ class HostsDialog(QDialog):
         self.spin_port = self.profile_form.spin_port
         self.spin_runner_cores = self.profile_form.spin_runner_cores
         self.spin_runner_memory = self.profile_form.spin_runner_memory
+        self.spin_runner_gpus = self.profile_form.spin_runner_gpus
         self.txt_equal_path = self.profile_form.txt_equal_path
         self.txt_hostname = self.profile_form.txt_hostname
         self.txt_jump = self.profile_form.txt_jump
@@ -322,6 +323,7 @@ class HostsDialog(QDialog):
         self.cmb_concurrency.setCurrentIndex(max(0, self.cmb_concurrency.findData(MODE_RUNNER)))
         self.spin_runner_cores.setValue(self.spin_runner_cores.minimum())
         self.spin_runner_memory.setValue(self.spin_runner_memory.minimum())
+        self.spin_runner_gpus.setValue(0)
         self.chk_detect_resources.setChecked(False)
         self.chk_load_profile.setChecked(True)
         self.txt_login.setPlainText("")
@@ -384,6 +386,7 @@ class HostsDialog(QDialog):
         set_spin_value(self.spin_runner_cores, max(1, int(host.runner_cores or 0)))
         # Stored in MB, shown in GB: nobody sizes a machine in megabytes.
         set_spin_value(self.spin_runner_memory, max(1, int(host.runner_memory_mb or 0) // 1024))
+        set_spin_value(self.spin_runner_gpus, max(0, int(host.runner_gpus or 0)))
         self.chk_load_profile.setChecked(bool(host.load_profile))
         self._update_concurrency_row()
         self.txt_login.setPlainText("\n".join(host.login_commands or []))
@@ -557,6 +560,7 @@ class HostsDialog(QDialog):
         # seeing, and pressing Detect fills them in without handing over.
         self.spin_runner_cores.setEnabled(runner and not detect)
         self.spin_runner_memory.setEnabled(runner and not detect)
+        self.spin_runner_gpus.setEnabled(runner and not detect)
         # Nothing to hold or to send limits to unless there is a helper.
         self.queue_box.setVisible(runner)
         self.profile_form.show_queue_rows(shell, runner)
@@ -911,7 +915,7 @@ class HostsDialog(QDialog):
             self.btn_detect.setEnabled(True)
             if self._current is None or self._current.id != host.id:
                 return
-            cores, memory_mb, threads = found
+            cores, memory_mb, threads, gpus = found
             if not cores and not memory_mb:
                 self.lbl_queue.setText("The host did not say what it has.")
                 return
@@ -921,6 +925,8 @@ class HostsDialog(QDialog):
                 self.chk_detect_resources.setChecked(False)
             if cores:
                 self.spin_runner_cores.setValue(min(cores, self.spin_runner_cores.maximum()))
+            # Always: a host with no NVIDIA GPU reports 0, which is the budget.
+            self.spin_runner_gpus.setValue(min(gpus, self.spin_runner_gpus.maximum()))
             if memory_mb:
                 # Rounded down to whole gigabytes, which is the unit the field
                 # is in: offering a budget larger than the machine would defeat
@@ -939,7 +945,9 @@ class HostsDialog(QDialog):
             )
             self.lbl_queue.setText(
                 f"{host.name} reports {cores or '?'} cores and "
-                f"{(memory_mb // 1024) if memory_mb else '?'} GB{threads_note}. "
+                f"{(memory_mb // 1024) if memory_mb else '?'} GB"
+                + (f" and {gpus} NVIDIA GPU{'s' if gpus != 1 else ''}" if gpus else "")
+                + f"{threads_note}. "
                 "Lower them to leave room for other users."
             )
 

@@ -308,6 +308,7 @@ class TestTheRunnerDocument(unittest.TestCase):
                 self.runner.SLOTS_NAME,
                 self.runner.CORES_NAME,
                 self.runner.MEMORY_NAME,
+                self.runner.GPUS_NAME,
                 self.runner.PAUSED_NAME,
                 self.runner.SEQUENCE_NAME,
                 self.runner.VERSION_NAME,

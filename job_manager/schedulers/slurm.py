@@ -65,6 +65,9 @@ class SlurmScheduler(Scheduler):
             lines.append(f"#SBATCH --cpus-per-task={int(preset.cpus_per_task)}")
         if preset.memory:
             lines.append(f"#SBATCH --mem={memory_request(preset.memory, _MEMORY_UNITS, 'M')}")
+        if int(preset.gpus or 0) > 0:
+            # SLURM sets CUDA_VISIBLE_DEVICES for the job from its gres.
+            lines.append(f"#SBATCH --gres=gpu:{int(preset.gpus)}")
         if preset.queue:
             lines.append(f"#SBATCH --partition={preset.queue}")
         if preset.account:

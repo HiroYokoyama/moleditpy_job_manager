@@ -130,6 +130,71 @@ class TestTheProbeRunsForReal(unittest.TestCase):
             self.assertEqual(len(stats.loadavg), 3, f"{flavour}: {result.stdout!r}")
             self.assertGreater(stats.loadavg[0], 0, flavour)
 
+    def test_a_fake_nvidia_smi_on_path_is_read(self):
+        # The real query string, through the real sed, from a stand-in
+        # nvidia-smi: the padding nvidia-smi puts after each comma included.
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            fake = os.path.join(folder, "nvidia-smi")
+            with open(fake, "w", newline="\n") as handle:
+                handle.write(
+                    '#!/bin/sh\ncase "$*" in *--query-gpu=index,utilization.gpu*) '
+                    'printf "0, 40, 1024, 8192\\n1, [N/A], 0, 16384\\n";; esac\n'
+                )
+            os.chmod(fake, 0o755)
+            unix = folder.replace("\\", "/")
+            if len(unix) > 1 and unix[1] == ":":
+                unix = "/" + unix[0].lower() + unix[2:]
+            result = subprocess.run(
+                [BASH, "-c", f'PATH="{unix}:$PATH"; ' + host_stats.POSIX_COMMAND],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stats = host_stats.parse(result.stdout)
+        self.assertEqual(stats.gpu_usage, ((40.0, 1024, 8192), (None, 0, 16384)))
+        self.assertAlmostEqual(stats.gpu_fraction, 0.4)
+
+
+class TestGpus(unittest.TestCase):
+    def test_gpu_lines_are_read_and_junk_is_skipped(self):
+        stats = host_stats.parse("cores=4\ngpu=0,45,1000,8000\ngpu=1,[N/A],10,16000\ngpu=junk\n")
+        self.assertEqual(stats.gpu_usage, ((45.0, 1000, 8000), (None, 10, 16000)))
+        # The mean of the GPUs that report a figure.
+        self.assertAlmostEqual(stats.gpu_fraction, 0.45)
+        self.assertIn("GPU 45% (2 GPUs)", stats.summary)
+
+    def test_no_gpu_means_no_reading(self):
+        stats = host_stats.parse("cores=4\n")
+        self.assertEqual(stats.gpu_usage, ())
+        self.assertIsNone(stats.gpu_fraction)
+        self.assertNotIn("GPU", stats.summary)
+
+    def test_a_job_server_reports_its_gpus_and_budget(self):
+        stats = host_stats.from_server(
+            {
+                "gpu_usage": [
+                    {"utilization_percent": 30, "memory_used_mb": 5, "memory_total_mb": 10},
+                    {"utilization_percent": None, "memory_used_mb": 1, "memory_total_mb": 10},
+                    "junk",
+                ],
+                "gpus": 2,
+                "reserved_gpus": 1,
+            }
+        )
+        self.assertEqual(stats.gpu_usage, ((30, 5, 10), (None, 1, 10)))
+        self.assertEqual((stats.budget_gpus, stats.reserved_gpus), (2, 1))
+        self.assertEqual(host_stats.from_server({"gpu_usage": "x"}).gpu_usage, ())
+
+    def test_both_probes_ask_nvidia_smi_the_same_question(self):
+        self.assertIn(host_stats.GPU_QUERY, host_stats.POSIX_COMMAND)
+        self.assertIn(host_stats.GPU_QUERY, host_stats.POWERSHELL_COMMAND)
+        self.assertIn("/usr/lib/wsl/lib/nvidia-smi", host_stats.POSIX_COMMAND)
+        self.assertIn("NVSMI\\nvidia-smi.exe", host_stats.POWERSHELL_COMMAND)
+
 
 if __name__ == "__main__":
     unittest.main()

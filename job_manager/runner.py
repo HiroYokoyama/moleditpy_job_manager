@@ -636,6 +636,7 @@ def submit_to_runner(
         cores=requested_cores(preset),
         memory_mb=requested_memory_mb(preset),
         priority=job.priority,
+        gpus=max(0, int(preset.gpus or 0)),
     )
     # Into tmp/, then moved: the runner must never see a half-uploaded script.
     _upload_text(transport, job_script, remote_paths.join(directory, "tmp", entry))
@@ -678,6 +679,7 @@ def _prepare_runner(transport: Transport, host: HostProfile) -> str:
             remote_runner.slots_for(host),
             host.runner_cores,
             host.runner_memory_mb,
+            remote_runner.gpus_for(host),
         )
     )
     setup.check("prepare helper queue")
@@ -1053,14 +1055,17 @@ def set_queue_paused(transport: Transport, host: HostProfile, paused: bool) -> b
 
 
 def probe_resources(transport: Transport, host: HostProfile) -> tuple:
-    """Ask the host what it has: ``(cores, memory_mb, threads)``, 0 where unknown.
+    """Ask the host what it has: ``(cores, memory_mb, threads, gpus)``, 0 where unknown.
 
     The same question the helper answers for itself when a budget is left at
     "detect" -- asked out loud, so the user can see the numbers, keep them, or
     set a smaller share of a machine they do not have to themselves.
     """
     result = transport.run(remote_runner.flavour_for(host).probe_command(), timeout=30)
-    return remote_runner.parse_probe(result.stdout)
+    return (
+        *remote_runner.parse_probe(result.stdout),
+        remote_runner.parse_probe_gpus(result.stdout),
+    )
 
 
 def apply_queue_limits(transport: Transport, host: HostProfile) -> None:
@@ -1078,6 +1083,7 @@ def apply_queue_limits(transport: Transport, host: HostProfile) -> None:
             remote_runner.slots_for(host),
             host.runner_cores,
             host.runner_memory_mb,
+            remote_runner.gpus_for(host),
         )
     )
 

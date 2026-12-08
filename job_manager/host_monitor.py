@@ -195,6 +195,13 @@ class HostMonitorDialog(QDialog):
             "Show the last two minutes under every card: load in green, memory in blue.",
             checked=bool(self.service.store.get_pref("host_monitor_history", False)),
         )
+        self.action_gpus = make_action(
+            self,
+            "Show GPUs",
+            self._set_gpus,
+            "Show NVIDIA GPU use on hosts that have one (purple). Display only.",
+            checked=bool(self.service.store.get_pref("host_monitor_gpus", True)),
+        )
         self.action_dark = make_action(
             self,
             "Dark Colours",
@@ -217,7 +224,13 @@ class HostMonitorDialog(QDialog):
         )
         populate_menu(
             self.menu_bar.addMenu("&View"),
-            (self.action_choose_hosts, None, self.action_history, self.action_dark),
+            (
+                self.action_choose_hosts,
+                None,
+                self.action_history,
+                self.action_gpus,
+                self.action_dark,
+            ),
         )
         top = QHBoxLayout()
         self.btn_refresh = action_button(self.action_refresh, self)
@@ -375,6 +388,7 @@ class HostMonitorDialog(QDialog):
             if not host.usage_sampled:
                 card.show_not_sampled()
             card.restyle(self.palette(), dark=bool(self.action_dark.isChecked()))
+            card.set_gpu_shown(bool(self.action_gpus.isChecked()))
             self.cards[host.id] = card
         self._empty_label.setText(
             "No hosts selected. Use Choose Hosts..."
@@ -426,6 +440,12 @@ class HostMonitorDialog(QDialog):
         self.service.store.set_pref("host_monitor_history", bool(shown))
         for card in self.cards.values():
             card.set_expanded(shown)
+
+    def _set_gpus(self, shown: bool) -> None:
+        """Show or hide the GPU meters and graphs on every card and save setting."""
+        self.service.store.set_pref("host_monitor_gpus", bool(shown))
+        for card in self.cards.values():
+            card.set_gpu_shown(shown)
 
     def _set_dark(self, dark: bool) -> None:
         """Repaint this window in dark or light mode and save setting."""
@@ -498,6 +518,7 @@ class HostMonitorDialog(QDialog):
                 "host_monitor_history", bool(self.action_history.isChecked())
             )
             self.service.store.set_pref("host_monitor_dark", bool(self.action_dark.isChecked()))
+            self.service.store.set_pref("host_monitor_gpus", bool(self.action_gpus.isChecked()))
         except (OSError, ValueError, TypeError):
             logging.warning("Job Manager: the host monitor settings were not saved", exc_info=True)
 
