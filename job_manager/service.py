@@ -1006,6 +1006,7 @@ class JobService(QObject):
                         "mem_total_mb": sample.mem_total_mb,
                         "mem_free_mb": sample.mem_free_mb,
                         "mem_used_mb": sample.mem_used_mb,
+                        "gpu_usage": [list(gpu) for gpu in sample.gpu_usage],
                     }
                 if host.uses_remote_runner:
                     report["queue"] = runner_queue(transport, host)
