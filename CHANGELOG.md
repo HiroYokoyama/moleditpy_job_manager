@@ -6,6 +6,12 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.21.0 — 2026-12-09
+
+- NVIDIA GPUs can be requested. A preset gains a GPUs field: SLURM gets `#SBATCH --gres=gpu:N`, PBS gets `ngpus=N` on its nodes line, and a Job Server 1.10 or later reserves them (an older server refuses the request before anything is uploaded).
+- The helper queue on hosts without a scheduler (bash and PowerShell) treats GPUs as a third budget beside cores and memory. A host's "GPUs available" is set or detected under Hosts...; a job waits until enough GPUs are free and is pinned to them through `CUDA_VISIBLE_DEVICES`, while a forced job shares busy ones. A job that asks for none is not pinned. The submit window refuses a GPU request larger than the host's or the server's budget.
+- Host Monitor shows NVIDIA GPU use in purple, as a meter with the mean of every GPU and as a history graph, on hosts that have one. View > Show GPUs turns the display off; sampling is unchanged.
+
 ## 3.20.1 — 2026-12-08
 
 - Submit window: an input file dropped or picked from disk now fills Memory and CPUs even when it was saved with a byte-order mark (Notepad and many Windows editors) or as UTF-16 ("Unicode"). Before, a `%maxcore` or `%nprocshared` on the first line of such a file was missed, so the job was queued without that request.
