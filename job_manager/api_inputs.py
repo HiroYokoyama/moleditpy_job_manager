@@ -148,6 +148,17 @@ class ApiInputs:
             raise ApiError(400, str(exc)) from exc
         if preset.priority and not host.uses_remote_runner:
             raise ApiError(400, "Priority is only supported by the built-in helper queue")
+        # As in the submit window: a helper host with a typed-in budget would
+        # otherwise start the job without the GPUs it asked for, and CUDA fails.
+        wanted_gpus = int(preset.gpus or 0)
+        gpus = int(getattr(host, "runner_gpus", 0) or 0)
+        if wanted_gpus > gpus and host.uses_remote_runner and not host.runner_detect:
+            raise ApiError(
+                400,
+                f"This job asks for {wanted_gpus} GPU{'s' if wanted_gpus != 1 else ''}, but "
+                f"{host.name} has {gpus} to give. Lower 'gpus', or raise 'runner_gpus' "
+                "for this host.",
+            )
         return preset
 
     def _named_preset(self, host: HostProfile, named: str) -> SubmitPreset:

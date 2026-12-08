@@ -268,7 +268,8 @@ strictly first in, first out: `ahead` is how many jobs start before that one.
 queue at all, and `scheduler` on a cluster, whose own queue decides the order
 and is not read here. On a Job Server it is `job_server`: the server's whole
 queue as counts (`running`, `waiting`), its budget (`budget_cpus`,
-`budget_memory_mb`) and what is reserved (`cores_in_use`, `memory_in_use_mb`).
+`budget_memory_mb`, `budget_gpus`) and what is reserved (`cores_in_use`,
+`memory_in_use_mb`, `gpus_in_use`). A server older than 1.10 reports 0 GPUs.
 Its `stats` carry `cpu_percent` instead of `load` and `loadavg`, which a Job
 Server does not report. `jobs` is this plugin's own active jobs on the host either
 way.
@@ -365,6 +366,7 @@ somebody's input by accident is worse than an error.
 | `name` | Job name; defaults to the input's filename |
 | `queue`, `account`, `walltime` | Passed to the scheduler |
 | `nodes`, `ntasks`, `cpus_per_task`, `memory` | The resource request |
+| `gpus` | NVIDIA GPUs, default 0: SLURM `--gres=gpu:N`, PBS `ngpus=N`, reserved and pinned through `CUDA_VISIBLE_DEVICES` by the helper queue and Job Server 1.10+. More than a helper host's typed-in GPU budget is refused |
 | `priority` | Helper queue only: integer −1000 to 1000, default 0. Higher runs first; ties keep submission order |
 | `modules`, `pre_commands`, `extra_directives` | Added to the generated script |
 | `submit_options` | Extra arguments for the submit command (`qsub <these> script`), after the host's own |
