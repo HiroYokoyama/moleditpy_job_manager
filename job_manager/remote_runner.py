@@ -1068,7 +1068,8 @@ MEMORY_TOTAL_SH = (
 PROBE_RESOURCES = (
     f"{CORE_COUNT_SH}; {MEMORY_TOTAL_SH}; "
     "t=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null); "
-    'echo "cores=${c:-0} threads=${t:-0} memory=${m:-0}"'
+    "g=$(nvidia-smi -L 2>/dev/null | grep -c '^GPU '); "
+    'echo "cores=${c:-0} threads=${t:-0} memory=${m:-0} gpus=${g:-0}"'
 )
 
 
@@ -1092,6 +1093,16 @@ def parse_probe(stdout: str) -> tuple:
     return found["cores"], found["memory"], found["threads"]
 
 
+def parse_probe_gpus(stdout: str) -> int:
+    """The NVIDIA GPU count :func:`probe_command` reported; 0 if none or unread."""
+    for line in (stdout or "").splitlines():
+        for token in line.split():
+            key, _, value = token.partition("=")
+            if key == "gpus" and value.isdigit():
+                return int(value)
+    return 0
+
+
 def set_memory_command(directory: str, memory_mb: int) -> str:
     """Change the memory budget, in MB. 0 restores the machine's own total."""
     value = max(0, int(memory_mb or 0))
@@ -1102,10 +1113,16 @@ def set_memory_command(directory: str, memory_mb: int) -> str:
 
 
 def gpus_for(host) -> Optional[int]:
-    """The GPU budget to hand the helper: None lets it count them itself."""
-    if getattr(host, "runner_detect", False):
+    """The GPU budget to hand the helper: None lets it count them itself.
+
+    A detecting host counts them unless a number was set for it anyway, as
+    with its cores. Otherwise 0 is a budget of none, not "ask the machine":
+    a profile that says no GPUs must not start using them behind the user.
+    """
+    gpus = max(0, int(getattr(host, "runner_gpus", 0) or 0))
+    if getattr(host, "runner_detect", False) and not gpus:
         return None
-    return max(0, int(getattr(host, "runner_gpus", 0) or 0))
+    return gpus
 
 
 def set_gpus_command(directory: str, gpus: Optional[int]) -> str:

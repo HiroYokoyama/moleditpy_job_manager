@@ -518,6 +518,7 @@ def build_parser(prog: str = "moleditpy-job") -> argparse.ArgumentParser:
     queue.add_argument("--max-concurrent", type=int)
     queue.add_argument("--cores", type=int, dest="runner_cores")
     queue.add_argument("--memory-mb", type=int, dest="runner_memory_mb")
+    queue.add_argument("--gpus", type=int, dest="runner_gpus")
 
     status = sub.add_parser("host-status", help="Load, memory and the queue on a host")
     status.add_argument("host")
@@ -676,7 +677,13 @@ def _run(client: JobManagerClient, args: argparse.Namespace) -> int:
     elif args.subcommand == "host-queue":
         changes = {
             key: getattr(args, key)
-            for key in ("paused", "max_concurrent", "runner_cores", "runner_memory_mb")
+            for key in (
+                "paused",
+                "max_concurrent",
+                "runner_cores",
+                "runner_memory_mb",
+                "runner_gpus",
+            )
             if getattr(args, key) is not None
         }
         _print(client.configure_queue(args.host, **changes))

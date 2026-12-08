@@ -239,12 +239,20 @@ class HostProfileForm(QWidget):
             "Memory the queue may hand out in total, so two large jobs never share too little."
         )
 
+        self.spin_runner_gpus = QSpinBox()
+        self.spin_runner_gpus.setRange(0, 64)
+        self.spin_runner_gpus.setToolTip(
+            "NVIDIA GPUs the queue may hand out. A job asking for GPUs waits until that many "
+            "are free and is given them as CUDA_VISIBLE_DEVICES. 0 for a host without GPUs."
+        )
+
         form.addRow("Remote root", self.txt_remote_root)
         form.addRow("Equal path (local mirror)", equal_path_row)
         form.addRow("Run at most", self.spin_max_concurrent)
         form.addRow("Queueing", self.cmb_concurrency)
         form.addRow("Cores available", self.spin_runner_cores)
         form.addRow("Memory available", self.spin_runner_memory)
+        form.addRow("GPUs available", self.spin_runner_gpus)
         form.addRow("", self.chk_detect_resources)
         right.addWidget(self.form_box)
 
@@ -461,7 +469,12 @@ class HostProfileForm(QWidget):
     def show_queue_rows(self, offered, runner):
         """The choice exists only without a real queue; the limits only for the helper."""
         self.connection_form.setRowVisible(self.cmb_concurrency, offered)
-        for widget in (self.spin_runner_cores, self.spin_runner_memory, self.chk_detect_resources):
+        for widget in (
+            self.spin_runner_cores,
+            self.spin_runner_memory,
+            self.spin_runner_gpus,
+            self.chk_detect_resources,
+        ):
             self.connection_form.setRowVisible(widget, runner)
 
     def _collect(self, host: HostProfile) -> HostProfile:
@@ -495,6 +508,7 @@ class HostProfileForm(QWidget):
         host.runner_memory_mb = (
             0 if host.runner_detect else int(self.spin_runner_memory.value()) * 1024
         )
+        host.runner_gpus = 0 if host.runner_detect else int(self.spin_runner_gpus.value())
         host.load_profile = bool(self.chk_load_profile.isChecked())
         host.login_commands = [
             line.strip() for line in self.txt_login.toPlainText().splitlines() if line.strip()

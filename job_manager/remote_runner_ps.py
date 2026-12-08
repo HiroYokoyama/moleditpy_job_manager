@@ -851,7 +851,10 @@ def probe_command() -> str:
         "try { $b = (Get-CimInstance -ClassName Win32_ComputerSystem "
         "-ErrorAction Stop).TotalPhysicalMemory; "
         "if ($b) { $m = [int]([math]::Floor($b / 1MB)) } } catch { $m = 0 }; "
-        '"cores=$c threads=$t memory=$m"'
+        # Counted as the helper counts them, so the two cannot disagree.
+        + _PS_GPU_FUNCTIONS[0]
+        + "; Push-Location -LiteralPath $env:TEMP; $g = Get-TotalGpus; Pop-Location; "
+        '"cores=$c threads=$t memory=$m gpus=$g"'
     )
 
 
