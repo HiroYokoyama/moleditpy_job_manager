@@ -716,6 +716,9 @@ class JobApi:
                 "budget_memory_mb": server.get("memory_mb"),
                 "cores_in_use": server.get("reserved_cpus"),
                 "memory_in_use_mb": server.get("reserved_memory_mb"),
+                # A server older than 1.10 has no GPU budget: none to give.
+                "budget_gpus": server.get("gpus") or 0,
+                "gpus_in_use": server.get("reserved_gpus") or 0,
                 "running": server.get("running"),
                 "waiting": server.get("pending"),
             }

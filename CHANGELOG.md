@@ -8,7 +8,8 @@ Bugs that produced wrong results without any visible error are marked
 
 ## 3.21.1 — 2026-12-09
 
-- The local API and `moleditpy-job submit --gpus N` can request NVIDIA GPUs, as the submit window's GPUs field does. `/ping` lists `gpus` among the submit fields. As in the submit window, a request above a helper host's typed-in GPU budget is refused.
+- The local API and `moleditpy-job submit --gpus N` can request NVIDIA GPUs, as the submit window's GPUs field does. `/ping` lists `gpus` among the submit fields. As in the submit window, a request above a helper host's typed-in GPU budget is refused. A Job Server 1.10 or later reserves them, and an older one refuses before anything is uploaded.
+- The API's host status for a Job Server reports its GPU budget and how many are reserved (`budget_gpus`, `gpus_in_use`).
 
 ## 3.21.0 — 2026-12-09
 

@@ -268,7 +268,8 @@ strictly first in, first out: `ahead` is how many jobs start before that one.
 queue at all, and `scheduler` on a cluster, whose own queue decides the order
 and is not read here. On a Job Server it is `job_server`: the server's whole
 queue as counts (`running`, `waiting`), its budget (`budget_cpus`,
-`budget_memory_mb`) and what is reserved (`cores_in_use`, `memory_in_use_mb`).
+`budget_memory_mb`, `budget_gpus`) and what is reserved (`cores_in_use`,
+`memory_in_use_mb`, `gpus_in_use`). A server older than 1.10 reports 0 GPUs.
 Its `stats` carry `cpu_percent` instead of `load` and `loadavg`, which a Job
 Server does not report. `jobs` is this plugin's own active jobs on the host either
 way.

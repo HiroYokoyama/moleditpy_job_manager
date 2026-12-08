@@ -128,11 +128,13 @@ class TestHostStatus(HostApiCase):
             "cpus": 16, "memory_mb": 65536, "reserved_cpus": 8, "reserved_memory_mb": 8192,
             "running": 3, "pending": 4, "paused": False, "cpu_percent": 52.0,
             "cpu_cores": 16, "cpu_threads": 32, "memory_total_mb": 65536, "memory_used_mb": 16384,
+            "gpus": 2, "reserved_gpus": 1,
         }  # fmt: skip
         self.service.answers["status"] = server_status(resources)
         _, reply = self.call("GET", f"/hosts/{server.id}/status")
         queue = reply["queue"]
         self.assertEqual(queue["kind"], "job_server")
+        self.assertEqual((queue["budget_gpus"], queue["gpus_in_use"]), (2, 1))
         self.assertEqual((queue["running"], queue["waiting"]), (3, 4))
         self.assertEqual((queue["budget_cpus"], queue["cores_in_use"]), (16, 8))
         self.assertEqual(reply["stats"]["cpu_percent"], 52.0)
@@ -147,6 +149,7 @@ class TestHostStatus(HostApiCase):
 
         report = server_status({"cpus": 4, "cpu_cores": True, "memory_total_mb": "8"})
         self.assertIsNone(report["stats"]["cores"])
+        self.assertNotIn("gpus", report["server"])
         self.assertIsNone(report["stats"]["mem_free_mb"])
         self.assertIsNone(server_status({}, stats=False)["stats"])
         with self.assertRaises(ValueError):

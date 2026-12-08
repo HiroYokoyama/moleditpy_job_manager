@@ -64,6 +64,64 @@ class TestGpusApi(ApiTestCase):
         assert not self.service.submitted
 
 
+class _ServerClient:
+    server_id = "server1"
+
+    def __init__(self, features):
+        self.features = list(features)
+        self.specs = []
+
+    def request(self, method, path, body=None):
+        assert path == "/capabilities"
+        return {"features": self.features, "execution_os": "linux"}
+
+    def submit(self, spec, uploads, key):
+        self.specs.append(spec)
+        return {"id": "s1", "owner_id": "u1", "state": "PENDING"}
+
+
+class TestGpusReachAJobServer(ApiTestCase):
+    """The API's preset, handed to the real Job Server backend."""
+
+    def setUp(self):
+        super().setUp()
+        from job_manager.models import BACKEND_JOB_SERVER
+
+        # As a Job Server profile is stored: "shell" with no GPU budget of its
+        # own. The server holds the budget, so the API must not refuse here.
+        self.host.backend = BACKEND_JOB_SERVER
+        self.host.scheduler = SCHEDULER_SHELL
+        self.host.runner_detect = False
+        self.host.runner_gpus = 0
+
+    def send(self, features, **body):
+        from job_manager.models import Job
+        from job_manager.server_backend import JobServerBackend
+
+        self.post("/jobs", **self.submit_body(cpus_per_task=0, memory="1GB", **body))
+        preset = self.service.submitted[-1][1]
+        backend = object.__new__(JobServerBackend)
+        backend.host = self.host
+        backend.client = _ServerClient(features)
+        job = Job(name="gputest", host_id=self.host.id)
+        backend.submit(preset, job, [self.input_path])
+        return backend.client.specs
+
+    def test_a_server_gets_the_gpus(self):
+        specs = self.send(["gpus"], gpus=1)
+        assert specs[-1]["resources"]["gpus"] == 1
+        assert specs[-1]["resources"]["cpus_per_task"] == 0
+        assert specs[-1]["resources"]["memory_mb"] == 1024
+
+    def test_no_gpus_sends_no_field_to_an_older_server(self):
+        specs = self.send([])
+        assert "gpus" not in specs[-1]["resources"]
+
+    def test_an_older_server_refuses_before_uploading(self):
+        with pytest.raises(ValueError, match="1.10"):
+            self.send([], gpus=1)
+
+
 def test_cli_passes_gpus_including_zero():
     args = build_parser().parse_args(
         ["submit", "--host", "myhost", "--command", "true", "--gpus", "1"]
