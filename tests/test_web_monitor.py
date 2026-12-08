@@ -500,13 +500,13 @@ class TestTheBarsMatchTheDesktopMonitor(ServerTestCase):
         return self.get("/", token=self.server.token)[1].decode()
 
     def test_one_colour_per_thing_measured(self):
-        from job_manager.theme import CY_ACCENT2, CY_GREEN, CY_PURPLE
-
+        # theme's CY_GREEN, CY_ACCENT2 and CY_PURPLE, spelled out: theme
+        # imports Qt, which the pytest-only CI job does not install.
         page = self.page()
         for name, colour in (
-            ("--cpu:", CY_GREEN),
-            ("--memory:", CY_ACCENT2),
-            ("--gpu:", CY_PURPLE),
+            ("--cpu:", "#00e676"),
+            ("--memory:", "#1565c0"),
+            ("--gpu:", "#c77dff"),
         ):
             self.assertIn(f"{name}{colour}", page)
         # Not by value: that made cards harder to compare.

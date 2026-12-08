@@ -105,6 +105,13 @@ class TestTheHelperProtocol(unittest.TestCase):
 
 
 class TestSubmitRefusesWhatCannotFit(unittest.TestCase):
+    def setUp(self):
+        # The pytest-only CI job has no Qt, and the checks live on the dialog.
+        try:
+            import PySide6.QtWidgets  # noqa: F401
+        except ImportError:
+            self.skipTest("PySide6 is not installed")
+
     def overrun(self, host, gpus):
         from job_manager.submit_dialog import SubmitDialog
 
