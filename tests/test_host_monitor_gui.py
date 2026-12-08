@@ -93,6 +93,11 @@ class TestWhatItShows(HostMonitorTestCase):
                     "paused": False,
                     "cpus": 8,
                     "reserved_cpus": 6,
+                    "gpus": 2,
+                    "reserved_gpus": 1,
+                    "gpu_usage": [
+                        {"utilization_percent": 50, "memory_used_mb": 1, "memory_total_mb": 8}
+                    ],
                 }
 
         backend = unittest.mock.Mock(client=Client())
@@ -105,6 +110,8 @@ class TestWhatItShows(HostMonitorTestCase):
         card = dialog.cards[server.id]
         self.assertIn("2 running, 3 waiting", card.lbl_load_avg.text())
         self.assertIn("6/8 CPUs reserved", card.lbl_load_avg.text())
+        self.assertIn("1/2 GPUs", card.lbl_load_avg.text())
+        self.assertTrue(card.meter_gpu.isVisibleTo(card))
         self.assertEqual(card.lbl_state.text(), "Job Server")
         self.assertIn("3 waiting", card.toolTip())
 
@@ -208,6 +215,42 @@ class TestWhatItShows(HostMonitorTestCase):
         self.assertEqual(card.meter_load.detail, "20%")
         self.assertIn("1.60 of 8 threads", card.meter_load.toolTip())
         self.assertAlmostEqual(card.meter_load.fraction, 0.2)
+
+    def test_gpu_meter_appears_only_on_a_host_with_a_gpu(self):
+        dialog = self.monitor()
+        card = dialog.cards[self.host.id]
+        self.assertFalse(card.meter_gpu.isVisibleTo(card))
+        from job_manager import host_stats
+
+        card.show_stats(host_stats.parse(SAMPLE + "gpu=0,60,2048,8192\ngpu=1,20,0,8192\n"))
+        self.assertTrue(card.meter_gpu.isVisibleTo(card))
+        self.assertEqual(card.meter_gpu.detail, "40%")
+        self.assertIn("GPU 1: 20%", card.meter_gpu.toolTip())
+        card.set_expanded(True)
+        self.assertFalse(card.meter_gpu.isVisibleTo(card))
+        self.assertTrue(card.graph_gpu.isVisibleTo(card))
+        card.set_expanded(False)
+        card.show_stats(host_stats.parse(SAMPLE))
+        self.assertFalse(card.meter_gpu.isVisibleTo(card))
+
+    def test_the_gpu_setting_hides_the_display_and_is_remembered(self):
+        from job_manager import host_stats
+
+        dialog = self.monitor()
+        card = dialog.cards[self.host.id]
+        card.show_stats(host_stats.parse(SAMPLE + "gpu=0,60,2048,8192\n"))
+        self.assertTrue(dialog.action_gpus.isChecked())
+        dialog.action_gpus.trigger()
+        self.assertFalse(card.meter_gpu.isVisibleTo(card))
+        self.assertIs(self.store.get_pref("host_monitor_gpus"), False)
+        # Display only: the reading is still taken.
+        card.show_stats(host_stats.parse(SAMPLE + "gpu=0,10,2048,8192\n"))
+        self.assertFalse(card.meter_gpu.isVisibleTo(card))
+        self.assertEqual(card.meter_gpu.detail, "10%")
+        dialog.action_gpus.trigger()
+        self.assertTrue(card.meter_gpu.isVisibleTo(card))
+        dialog.action_gpus.trigger()
+        self.assertFalse(self.monitor().action_gpus.isChecked())
 
     def test_the_bars_are_what_is_shown_by_default(self):
         # The question people open this for is "is there room on that

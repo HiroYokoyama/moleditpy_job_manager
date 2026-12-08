@@ -112,7 +112,9 @@ POWERSHELL_COMMAND = (
     "$smi = (Get-Command nvidia-smi -ErrorAction SilentlyContinue | Select-Object -First 1).Source; "
     "if (-not $smi) { $p = Join-Path $env:ProgramFiles 'NVIDIA Corporation\\NVSMI\\nvidia-smi.exe'; "
     "if (Test-Path $p) { $smi = $p } }; "
-    "if ($smi) { & $smi " + GPU_QUERY + " 2>$null | ForEach-Object { 'gpu=' + ($_ -replace ' ', '') } }"
+    "if ($smi) { & $smi "
+    + GPU_QUERY
+    + " 2>$null | ForEach-Object { 'gpu=' + ($_ -replace ' ', '') } }"
 )
 
 
@@ -225,7 +227,9 @@ class HostStats:
             parts.append(f"{self.mem_total_mb / 1024:.1f} GB total")
         if self.gpu_fraction is not None:
             count = len(self.gpu_usage)
-            parts.append(f"GPU {self.gpu_fraction * 100:.0f}%" + (f" ({count} GPUs)" if count > 1 else ""))
+            parts.append(
+                f"GPU {self.gpu_fraction * 100:.0f}%" + (f" ({count} GPUs)" if count > 1 else "")
+            )
         if self.queue_text:
             parts.append(self.queue_text)
         return ", ".join(parts) or "no answer"

@@ -42,6 +42,7 @@ from .theme import (
     CY_AMBER,
     CY_GREEN,
     CY_GREY,
+    CY_PURPLE,
     CY_RED,
 )
 
@@ -256,6 +257,9 @@ GRAPH_LOAD = GRAPH_CPU
 
 
 GRAPH_MEMORY = QColor(CY_ACCENT2)
+
+
+GRAPH_GPU = QColor(CY_PURPLE)
 
 
 def primary_state_word(job) -> str:
@@ -566,18 +570,27 @@ class HostCard(QFrame):
         self.meter_cpu = Meter("CPU", GRAPH_CPU)
         self.meter_load = self.meter_cpu
         self.meter_memory = Meter("memory", GRAPH_MEMORY)
+        #: NVIDIA GPUs, the mean of all of them. Shown only on a host that
+        #: reported one, and only while the monitor's GPU setting is on.
+        self.meter_gpu = Meter("GPU", GRAPH_GPU)
+        self._has_gpu = False
+        self._gpu_shown = True
+        self._expanded = False
         columns = QHBoxLayout()
         columns.setSpacing(14)
         columns.addStretch(1)
         columns.addWidget(self.meter_cpu)
         columns.addWidget(self.meter_memory)
+        columns.addWidget(self.meter_gpu)
         columns.addStretch(1)
         outer.addLayout(columns)
 
         self.graph_cpu = Sparkline(GRAPH_CPU, "CPU")
         self.graph_load = self.graph_cpu
         self.graph_memory = Sparkline(GRAPH_MEMORY, "memory")
-        for widget in (self.graph_cpu, self.graph_memory):
+        self.graph_gpu = Sparkline(GRAPH_GPU, "GPU")
+        self.meter_gpu.setVisible(False)
+        for widget in (self.graph_cpu, self.graph_memory, self.graph_gpu):
             widget.setVisible(False)
             outer.addWidget(widget)
 
@@ -643,8 +656,10 @@ class HostCard(QFrame):
         )
         self.meter_cpu.set_dark(dark)
         self.meter_memory.set_dark(dark)
+        self.meter_gpu.set_dark(dark)
         self.graph_cpu.set_dark(dark)
         self.graph_memory.set_dark(dark)
+        self.graph_gpu.set_dark(dark)
         self.setPalette(palette)
         self.update()
 
@@ -660,13 +675,25 @@ class HostCard(QFrame):
 
     @property
     def expanded(self) -> bool:
-        return not self.graph_cpu.isHidden()
+        return self._expanded
 
     def set_expanded(self, expanded: bool) -> None:
+        self._expanded = bool(expanded)
         self.graph_cpu.setVisible(expanded)
         self.graph_memory.setVisible(expanded)
         self.meter_cpu.setVisible(not expanded)
         self.meter_memory.setVisible(not expanded)
+        self._apply_gpu_visibility()
+
+    def set_gpu_shown(self, shown: bool) -> None:
+        """The monitor's GPU setting. Display only: sampling is unchanged."""
+        self._gpu_shown = bool(shown)
+        self._apply_gpu_visibility()
+
+    def _apply_gpu_visibility(self) -> None:
+        gpu = self._has_gpu and self._gpu_shown
+        self.meter_gpu.setVisible(gpu and not self._expanded)
+        self.graph_gpu.setVisible(gpu and self._expanded)
 
     def show_jobs(self, jobs: list) -> None:
         """Show every running job, or a summary when none are running."""
@@ -834,6 +861,33 @@ class HostCard(QFrame):
 
         self.graph_cpu.add(stats.load_fraction)
         self.graph_memory.add(stats.memory_fraction)
+        self._show_gpus(stats)
+
+    def _show_gpus(self, stats: host_stats.HostStats) -> None:
+        had_gpu = self._has_gpu
+        self._has_gpu = bool(stats.gpu_usage)
+        if self._has_gpu:
+            fraction = stats.gpu_fraction
+            used = sum(gpu[1] for gpu in stats.gpu_usage)
+            total = sum(gpu[2] for gpu in stats.gpu_usage)
+            count = len(stats.gpu_usage)
+            lines = [
+                f"GPU {index}: "
+                + (f"{gpu[0]:.0f}%" if gpu[0] is not None else "use not reported")
+                + (f", {gpu[1] / 1024:.1f} of {gpu[2] / 1024:.1f} GB" if gpu[2] else "")
+                for index, gpu in enumerate(stats.gpu_usage)
+            ]
+            if stats.budget_gpus:
+                lines.append(f"{stats.reserved_gpus} of {stats.budget_gpus} GPUs reserved")
+            self.meter_gpu.show_value(
+                fraction or 0.0,
+                f"{fraction * 100:.0f}%" if fraction is not None else "-",
+                f"of {count} GPUs" if count > 1 else (f"{total / 1024:.0f} GB" if total else "GPU"),
+                "\n".join(lines) or f"{used} MB in use",
+            )
+            self.graph_gpu.add(fraction or 0.0)
+        if had_gpu != self._has_gpu:
+            self._apply_gpu_visibility()
 
     def _show_queue(self, stats: host_stats.HostStats) -> None:
         """A Job Server's queue, in the line an SSH host uses for its load
@@ -841,6 +895,8 @@ class HostCard(QFrame):
         text = stats.queue_text
         if stats.budget_cpus:
             text += f"  ·  {stats.reserved_cpus}/{stats.budget_cpus} CPUs reserved"
+        if stats.budget_gpus:
+            text += f", {stats.reserved_gpus}/{stats.budget_gpus} GPUs"
         self.lbl_load_avg.setText(text)
         self.lbl_load_avg.setToolTip(
             "The server's whole queue, other users' jobs included. Waiting jobs start "
@@ -858,6 +914,7 @@ class HostCard(QFrame):
         )
         self.meter_cpu.show_value(0.0, "-")
         self.meter_memory.show_value(0.0, "-")
+        self.meter_gpu.show_value(0.0, "-")
         self.lbl_load_avg.setText(BLANK)
 
     def show_error(self, message: str) -> None:
@@ -866,6 +923,7 @@ class HostCard(QFrame):
         self.setToolTip(first)
         self.meter_cpu.show_value(0.0, "-")
         self.meter_memory.show_value(0.0, "-")
+        self.meter_gpu.show_value(0.0, "-")
         self.lbl_load_avg.setText(BLANK)
         self.lbl_load_avg.setToolTip("")
 
