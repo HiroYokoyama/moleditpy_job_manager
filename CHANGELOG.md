@@ -11,6 +11,7 @@ Bugs that produced wrong results without any visible error are marked
 - NVIDIA GPUs can be requested. A preset gains a GPUs field: SLURM gets `#SBATCH --gres=gpu:N`, PBS gets `ngpus=N` on its nodes line, and a Job Server 1.10 or later reserves them (an older server refuses the request before anything is uploaded).
 - The helper queue on hosts without a scheduler (bash and PowerShell) treats GPUs as a third budget beside cores and memory. A host's "GPUs available" is set or detected under Hosts...; a job waits until enough GPUs are free and is pinned to them through `CUDA_VISIBLE_DEVICES`, while a forced job shares busy ones. A job that asks for none is not pinned. The submit window refuses a GPU request larger than the host's or the server's budget.
 - Host Monitor shows NVIDIA GPU use in purple, as a meter with the mean of every GPU and as a history graph, on hosts that have one. View > Show GPUs turns the display off; sampling is unchanged.
+- The web Host Monitor uses the desktop window's colours: CPU green, memory blue and GPU purple, one colour per bar instead of turning amber and red with the value. It shows the GPU bar too, following the same Show GPUs setting.
 
 ## 3.20.1 — 2026-12-08
 

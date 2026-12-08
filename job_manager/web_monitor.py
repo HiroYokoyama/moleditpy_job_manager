@@ -619,7 +619,8 @@ PAGE = """<!doctype html>
           --text:#1f2328; --dim:#59636e; --track:#eaeef2;
           --ok:#1a7f37; --warn:#9a6700; --bad:#cf222e;
           --state-running:#00e676; --state-done:#087f70;
-          --state-transfer:#0969da; --state-lost:#8250df; }
+          --state-transfer:#0969da; --state-lost:#8250df;
+          --cpu:#00e676; --memory:#1565c0; --gpu:#c77dff; }
   /* One class, set by the script from the chosen mode, the way the Plugin
      Explorer page does it. A media query as well would fight the class on a
      device whose OS disagrees with what the user just picked. */
@@ -628,7 +629,8 @@ PAGE = """<!doctype html>
     --bg:#14171c; --card:#1d2128; --line:#2c313a;
     --text:#e6e9ef; --dim:#9aa3b2; --track:#0f1216;
     --ok:#4ac47a; --warn:#e0b341; --bad:#e05b4b;
-    --state-done:#14b8a6; --state-transfer:#79b8ff; --state-lost:#c77dff; }
+    --state-done:#14b8a6; --state-transfer:#79b8ff; --state-lost:#c77dff;
+    --cpu:#00e676; --memory:#1565c0; --gpu:#c77dff; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--text);
          font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
@@ -652,8 +654,11 @@ PAGE = """<!doctype html>
   .meter { margin:8px 0; }
   .meter .label { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); }
   .bar { height:7px; background:var(--track); border-radius:4px; overflow:hidden; margin-top:3px; }
-  .fill { height:100%; background:var(--ok); transition:width .3s; }
-  .fill.warn { background:var(--warn); } .fill.bad { background:var(--bad); }
+  /* One colour per thing measured, as in the desktop Host Monitor: CPU green,
+     memory blue, GPU purple. A bar that changed hue with its value was harder
+     to compare across cards. */
+  .fill { height:100%; background:var(--cpu); transition:width .3s; }
+  .fill.memory { background:var(--memory); } .fill.gpu { background:var(--gpu); }
   .err { color:var(--bad); font-size:12px; }
   table { width:100%; border-collapse:collapse; margin-top:10px; font-size:12px; }
   td { padding:3px 0; vertical-align:top; }
@@ -714,12 +719,11 @@ PAGE = """<!doctype html>
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
-function meter(label, fraction, detail) {
+function meter(label, fraction, detail, cls) {
   const pct = Math.round(Math.max(0, Math.min(1, fraction || 0)) * 100);
-  const cls = pct >= 90 ? "bad" : pct >= 70 ? "warn" : "";
   return `<div class="meter"><div class="label"><span>${esc(label)}</span>
     <span>${esc(detail)}</span></div>
-    <div class="bar"><div class="fill ${cls}" style="width:${pct}%"></div></div></div>`;
+    <div class="bar"><div class="fill ${cls || ""}" style="width:${pct}%"></div></div></div>`;
 }
 
 function card(h) {
@@ -730,8 +734,10 @@ function card(h) {
     <div class="name">${esc(h.name)}</div>
     <div class="sub">${esc(h.summary || "")}</div>
     ${h.error ? `<div class="err">${esc(h.error)}</div>`
-      : meter("CPU", h.load_fraction, h.load_detail || "") +
-        meter("Memory", h.memory_fraction, h.memory_detail || "")}
+      : meter("CPU", h.load_fraction, h.load_detail || "", "cpu") +
+        meter("Memory", h.memory_fraction, h.memory_detail || "", "memory") +
+        (h.gpu_fraction == null ? ""
+          : meter("GPU", h.gpu_fraction, h.gpu_detail || "", "gpu"))}
     ${jobs ? `<table>${jobs}</table>` : `<div class="none">No active jobs</div>`}
   </div>`;
 }

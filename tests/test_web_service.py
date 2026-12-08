@@ -218,3 +218,14 @@ class TestTheLoadDetail(WebTestCase):
 
         entry = self.entry_for(HostStats(load=(1.5, 1.0, 0.5), threads=4))
         self.assertEqual(entry["load_detail"], "1.50")
+
+    def test_gpus_are_shown_unless_the_setting_hides_them(self):
+        from job_manager.host_stats import HostStats
+
+        stats = HostStats(load=(1.0,), threads=4, gpu_usage=((60, 1, 8), (20, 1, 8)))
+        entry = self.entry_for(stats)
+        self.assertAlmostEqual(entry["gpu_fraction"], 0.4)
+        self.assertEqual(entry["gpu_detail"], "40% of 2 GPUs")
+        self.assertIsNone(self.entry_for(HostStats(load=(1.0,), threads=4))["gpu_fraction"])
+        self.store.set_pref("host_monitor_gpus", False)
+        self.assertIsNone(self.entry_for(stats)["gpu_fraction"])

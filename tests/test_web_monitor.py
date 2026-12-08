@@ -493,18 +493,25 @@ class TestTailscaleIsAskedBeforeItIsTold(unittest.TestCase):
         self.assertEqual(seen.get("stdin"), web_monitor.subprocess.DEVNULL)
 
 
-class TestTheBarsWarnByColour(ServerTestCase):
-    """A stressed machine is meant to be obvious without reading the number."""
+class TestTheBarsMatchTheDesktopMonitor(ServerTestCase):
+    """CPU green, memory blue, GPU purple, as the Host Monitor window draws them."""
 
     def page(self):
         return self.get("/", token=self.server.token)[1].decode()
 
-    def test_it_goes_green_then_yellow_then_red(self):
+    def test_one_colour_per_thing_measured(self):
+        from job_manager.theme import CY_ACCENT2, CY_GREEN, CY_PURPLE
+
         page = self.page()
-        self.assertIn('pct >= 90 ? "bad"', page)
-        self.assertIn('pct >= 70 ? "warn"', page)
-        for name in ("--ok:", "--warn:", "--bad:"):
-            self.assertIn(name, page)
+        for name, colour in (
+            ("--cpu:", CY_GREEN),
+            ("--memory:", CY_ACCENT2),
+            ("--gpu:", CY_PURPLE),
+        ):
+            self.assertIn(f"{name}{colour}", page)
+        # Not by value: that made cards harder to compare.
+        self.assertNotIn('pct >= 90 ? "bad"', page)
+        self.assertIn('meter("GPU", h.gpu_fraction', page)
 
 
 class TestTheThemeToggle(ServerTestCase):
@@ -560,7 +567,18 @@ class TestTheThemeToggle(ServerTestCase):
         style = page.split("<style>", 1)[1].split("</style>", 1)[0]
         light = style.split(":root.dark", 1)[0]
         dark = style.split(":root.dark", 1)[1]
-        for name in ("--ok:", "--warn:", "--bad:", "--bg:", "--text:", "--track:", "--card:"):
+        for name in (
+            "--ok:",
+            "--warn:",
+            "--bad:",
+            "--bg:",
+            "--text:",
+            "--track:",
+            "--card:",
+            "--cpu:",
+            "--memory:",
+            "--gpu:",
+        ):
             self.assertIn(name, light, f"{name} missing from light")
             self.assertIn(name, dark, f"{name} missing from dark")
 

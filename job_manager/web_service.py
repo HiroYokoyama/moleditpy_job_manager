@@ -196,6 +196,7 @@ class WebService(QObject):
         hosts = []
         from .host_visibility import visible_hosts
 
+        show_gpus = bool(self.service.store.get_pref("host_monitor_gpus", True))
         for host in visible_hosts(self.service.store):
             sampled = host.usage_sampled
             # A value left from before sampling was switched off would be
@@ -210,6 +211,9 @@ class WebService(QObject):
                 "memory_fraction": 0.0,
                 "load_detail": "",
                 "memory_detail": "",
+                # None hides the GPU bar: no GPU, or the Show GPUs setting off.
+                "gpu_fraction": None,
+                "gpu_detail": "",
             }
             if not sampled:
                 entry["summary"] = NOT_SAMPLED
@@ -232,6 +236,13 @@ class WebService(QObject):
                     entry["memory_detail"] = (
                         f"{stats.mem_used_mb / 1024:.1f}/{stats.mem_total_mb / 1024:.1f} GB"
                     )
+                if stats.gpu_usage and show_gpus:
+                    fraction = stats.gpu_fraction
+                    count = len(stats.gpu_usage)
+                    entry["gpu_fraction"] = fraction or 0.0
+                    entry["gpu_detail"] = (
+                        f"{fraction * 100:.0f}%" if fraction is not None else "-"
+                    ) + (f" of {count} GPUs" if count > 1 else "")
             hosts.append(entry)
         return {"hosts": hosts, "generated": time.strftime("%H:%M:%S")}
 
