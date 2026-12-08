@@ -63,8 +63,32 @@ class TestOrca(unittest.TestCase):
         found = scan_text("! HF\n%PAL NPROCS 4 END\n%MaxCore 1000\n")
         self.assertEqual(found.memory_mb, 4000)
 
+    def test_an_equals_sign_is_accepted(self):
+        found = scan_text("! HF\n%pal nprocs = 8 end\n%maxcore=2000\n")
+        self.assertEqual(found.cores, 8)
+        self.assertEqual(found.memory_mb, 16000)
+
+    def test_a_byte_order_mark_does_not_hide_the_first_line(self):
+        found = scan_text("﻿%maxcore 2000\n%pal nprocs 8 end\n! HF\n")
+        self.assertEqual(found.memory_mb, 16000)
+        self.assertEqual(found.cores, 8)
+
 
 class TestGaussian(unittest.TestCase):
+    def test_a_cpu_list_is_counted(self):
+        self.assertEqual(scan_text("%CPU=0-7\n%mem=4GB\n#p hf\n").cores, 8)
+        self.assertEqual(scan_text("%cpu=0-3,8-11\n#p hf\n").cores, 8)
+        self.assertEqual(scan_text("%cpu=0-14/2\n#p hf\n").cores, 8)
+        self.assertEqual(scan_text("%cpu=0,2,4\n#p hf\n").cores, 3)
+
+    def test_a_malformed_cpu_list_is_no_request(self):
+        found = scan_text("%cpu=7-0\n%mem=4GB\n#p hf\n")
+        self.assertEqual(found.cores, 0)
+        self.assertEqual(found.memory_mb, 4096)
+
+    def test_nprocshared_wins_over_a_cpu_list(self):
+        self.assertEqual(scan_text("%nprocshared=4\n%cpu=0-7\n#p hf\n").cores, 4)
+
     def test_mem_and_nprocshared(self):
         found = scan_text(GAUSSIAN)
         self.assertEqual(found.memory_mb, 16 * 1024)
@@ -149,6 +173,20 @@ class TestReadingFromDisk(unittest.TestCase):
         with open(path, "wb") as handle:
             handle.write(b"%mem=4GB\n#p hf\n\xff\xfe\x00rubbish\n")
         self.assertEqual(scan(path).memory_mb, 4096)
+
+    def test_a_utf8_file_with_a_byte_order_mark(self):
+        path = os.path.join(self.tmp, "bom.inp")
+        with open(path, "w", encoding="utf-8-sig") as handle:
+            handle.write("%maxcore 2000\n%pal nprocs 8 end\n! HF\n")
+        found = scan(path)
+        self.assertEqual((found.memory_mb, found.cores), (16000, 8))
+
+    def test_a_utf16_file(self):
+        path = os.path.join(self.tmp, "unicode.inp")
+        with open(path, "w", encoding="utf-16") as handle:
+            handle.write("%maxcore 2000\n%pal nprocs 8 end\n! HF\n")
+        found = scan(path)
+        self.assertEqual((found.memory_mb, found.cores), (16000, 8))
 
     def test_only_the_front_of_a_huge_file_is_read(self):
         # Every directive is in the preamble; a trajectory should not be read

@@ -23,6 +23,7 @@ inventing a number.
 
 from __future__ import annotations
 
+import codecs
 import logging
 import re
 from typing import NamedTuple
@@ -86,8 +87,11 @@ def _unit_to_mb(value: float, unit: str) -> int:
 
 # --- ORCA -------------------------------------------------------------------
 
-_ORCA_MAXCORE = re.compile(r"^\s*%\s*maxcore\s+(\d+)", re.IGNORECASE | re.MULTILINE)
-_ORCA_NPROCS = re.compile(r"%\s*pal\b(?:(?!\bend\b).)*?\bnprocs\s+(\d+)", re.IGNORECASE | re.DOTALL)
+#: ORCA takes a value after a space or an ``=``; both are written in practice.
+_ORCA_MAXCORE = re.compile(r"^\s*%\s*maxcore(?:\s*=\s*|\s+)(\d+)", re.IGNORECASE | re.MULTILINE)
+_ORCA_NPROCS = re.compile(
+    r"%\s*pal\b(?:(?!\bend\b).)*?\bnprocs(?:\s*=\s*|\s+)(\d+)", re.IGNORECASE | re.DOTALL
+)
 _ORCA_PAL_BANG = re.compile(r"^\s*!.*?\bpal(\d+)\b", re.IGNORECASE | re.MULTILINE)
 
 
@@ -108,17 +112,42 @@ def _orca(text: str) -> Resources:
 
 _GAUSSIAN_MEM = re.compile(r"^\s*%\s*mem\s*=\s*(\d+(?:\.\d+)?)\s*([a-z]*)", re.IGNORECASE | re.M)
 _GAUSSIAN_NPROC = re.compile(r"^\s*%\s*nproc(?:shared|linda)?\s*=\s*(\d+)", re.IGNORECASE | re.M)
+#: ``%CPU=0-7`` pins Gaussian to a list of CPUs instead of giving a count. The
+#: list is numbers and ``a-b`` ranges, a range optionally with a ``/step``.
+_GAUSSIAN_CPU = re.compile(r"^\s*%\s*cpu\s*=\s*([0-9,\-/ \t]+)", re.IGNORECASE | re.M)
+_GAUSSIAN_CPU_ITEM = re.compile(r"^(\d+)(?:-(\d+)(?:/(\d+))?)?$")
+
+
+def _gaussian_cpu_count(spec: str) -> int:
+    """How many CPUs a ``%CPU=`` list names. 0 for anything malformed."""
+    cpus = set()
+    for item in spec.replace(" ", "").replace("\t", "").split(","):
+        match = _GAUSSIAN_CPU_ITEM.match(item)
+        if not match:
+            return 0
+        first = int(match.group(1))
+        last = int(match.group(2)) if match.group(2) else first
+        step = int(match.group(3)) if match.group(3) else 1
+        if last < first or step < 1 or last - first > 1_000_000:
+            return 0
+        cpus.update(range(first, last + 1, step))
+    return len(cpus)
 
 
 def _gaussian(text: str) -> Resources:
     memory = _GAUSSIAN_MEM.search(text)
     nproc = _GAUSSIAN_NPROC.search(text)
-    if not memory and not nproc:
+    cpu = None if nproc else _GAUSSIAN_CPU.search(text)
+    if not memory and not nproc and not cpu:
         return Resources()
     # Gaussian's %mem is the total for the job, and its default unit is plain
     # words -- not megawords, which is the mistake that turns 7 MB into 8 TB.
     total = _unit_to_mb(float(memory.group(1)), memory.group(2) or "") if memory else 0
-    return Resources(total, _int(nproc.group(1)) if nproc else 0, "Gaussian")
+    if nproc:
+        cores = _int(nproc.group(1))
+    else:
+        cores = _gaussian_cpu_count(cpu.group(1)) if cpu else 0
+    return Resources(total, cores, "Gaussian")
 
 
 # --- the rest ---------------------------------------------------------------
@@ -176,6 +205,9 @@ _READERS = (_orca, _gaussian, _qchem, _gamess, _nwchem, _psi4)
 
 def scan_text(text: str) -> Resources:
     """The resources stated in an input file's text."""
+    # A byte-order mark is not whitespace, so a directive on the first line of
+    # a file saved "with BOM" (Notepad, many Windows editors) would be missed.
+    text = text.lstrip("﻿")
     for reader in _READERS:
         try:
             found = reader(text)
@@ -193,12 +225,21 @@ def scan(path: str) -> Resources:
         # Only the front of the file: every directive here is in the preamble,
         # and a trajectory should not be read into memory to learn it says
         # nothing.
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            text = handle.read(MAX_BYTES)
+        with open(path, "rb") as handle:
+            data = handle.read(MAX_BYTES)
     except OSError:
         logging.debug("Job Manager: could not read %s for a resource scan", path, exc_info=True)
         return Resources()
-    return scan_text(text)
+    return scan_text(_decode(data))
+
+
+def _decode(data: bytes) -> str:
+    """Text of an input file. UTF-16 is honoured when its byte-order mark says
+    so -- Windows editors save it as "Unicode" -- and everything else is read
+    as UTF-8 with undecodable bytes replaced."""
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", errors="replace")
+    return data.decode("utf-8-sig", errors="replace")
 
 
 def format_memory(memory_mb: int) -> str:
