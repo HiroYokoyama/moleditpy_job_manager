@@ -91,8 +91,13 @@ class PbsScheduler(Scheduler):
         # job one core, and it then ran four ranks on it.
         ranks_per_node = -(-max(1, int(preset.ntasks or 1)) // nodes)
         ppn = ranks_per_node * max(1, int(preset.cpus_per_task or 1))
-        if ppn > 1 or nodes > 1:
-            lines.append(f"#PBS -l nodes={nodes}:ppn={ppn}")
+        gpus = max(0, int(preset.gpus or 0))
+        if ppn > 1 or nodes > 1 or gpus:
+            # GPUs are a per-node resource, as SLURM's gres is: PBS Pro and
+            # OpenPBS name it ngpus and read the nodes form as select chunks.
+            # Torque spells it gpus=, which a site adds as an extra directive.
+            chunk = f"nodes={nodes}:ppn={ppn}" + (f":ngpus={gpus}" if gpus else "")
+            lines.append(f"#PBS -l {chunk}")
         if preset.memory:
             lines.append(f"#PBS -l mem={memory_request(preset.memory, _MEMORY_UNITS, 'M')}")
         if preset.queue:

@@ -49,6 +49,12 @@ class SubmissionResources(QWidget):
         self.spin_ntasks.setRange(1, 4096)
         self.spin_cpus = QSpinBox()
         self.spin_cpus.setRange(1, 512)
+        self.spin_gpus = QSpinBox()
+        self.spin_gpus.setRange(0, 64)
+        self.spin_gpus.setToolTip(
+            "NVIDIA GPUs the job needs. 0 for none. The queue picks which ones and "
+            "hands them to the job as CUDA_VISIBLE_DEVICES."
+        )
         from .models import MAX_PRIORITY, MIN_PRIORITY
 
         self.lbl_priority = QLabel("Priority")
@@ -208,7 +214,7 @@ class SubmissionResources(QWidget):
             self.txt_memory,
         ):
             widget.textChanged.connect(self._refresh_preview)
-        for spin in (self.spin_nodes, self.spin_ntasks, self.spin_cpus):
+        for spin in (self.spin_nodes, self.spin_ntasks, self.spin_cpus, self.spin_gpus):
             spin.valueChanged.connect(self._refresh_preview)
         for editor in (self.txt_modules, self.txt_pre, self.txt_extra):
             editor.textChanged.connect(self._refresh_preview)
@@ -220,6 +226,7 @@ class SubmissionResources(QWidget):
         form.addRow("Tasks", self.spin_ntasks)
         form.addRow("CPUs per task", self.spin_cpus)
         form.addRow("Memory", self.txt_memory)
+        form.addRow("GPUs", self.spin_gpus)
         form.addRow(self.lbl_priority, self.spin_priority)
         form.addRow(self.chk_scan_resources)
         form.addRow(self.lbl_scanned)

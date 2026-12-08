@@ -66,7 +66,7 @@ from __future__ import annotations
 
 import re
 import sys
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 from .remote_paths import quote
 from .models import MAX_PRIORITY, MIN_PRIORITY, validate_priority
@@ -110,6 +110,15 @@ PRIORITY_TAG = "# moleditpy-priority:"
 PRIORITY_DIR = "priorities"
 FORCED_DIR = "forced"
 
+#: Holds the number of NVIDIA GPUs the runner may hand out. Absent means count
+#: them with ``nvidia-smi -L``; a host with no NVIDIA driver then has none.
+GPUS_NAME = "gpus"
+#: Header line by which a job asks for GPUs. Absent means none.
+GPUS_TAG = "# moleditpy-gpus:"
+#: ``<entry>`` holds the comma-separated device indices a running job was
+#: given. The count alone would let two one-GPU jobs both land on GPU 0.
+GPU_DIR = "gpu_devices"
+
 #: How often the runner reaps finished jobs and dispatches waiting ones. Every
 #: pass reads helper metadata; calculation outputs are read only on request.
 RUNNER_POLL_SECONDS = 5
@@ -126,6 +135,7 @@ SUBDIRS = (
     "status",
     PRIORITY_DIR,
     FORCED_DIR,
+    GPU_DIR,
 )
 
 #: Presence of this file stops the runner dispatching anything new. Running
@@ -287,6 +297,7 @@ def build_job_script(
     cores: int = 1,
     memory_mb: int = 0,
     priority: int = 0,
+    gpus: int = 0,
 ) -> str:
     """The small script the queue holds for one job.
 
@@ -309,6 +320,8 @@ def build_job_script(
     # which is what a blank field in the wizard has always meant.
     if int(memory_mb or 0) > 0:
         lines.append(f"{MEMORY_TAG} {int(memory_mb)}")
+    if int(gpus or 0) > 0:
+        lines.append(f"{GPUS_TAG} {int(gpus)}")
     if after_job_id:
         if not str(after_job_id).isalnum() or not str(after_job_id).isascii():
             raise ValueError("Invalid predecessor job identifier")
@@ -324,6 +337,29 @@ def build_job_script(
         "",
     ]
     return "\n".join(lines)
+
+
+#: The GPU half of the helper, one function per line so :func:`force_command`
+#: can carry it too. Variables are prefixed: the runner's own ``want`` and
+#: ``total`` are live around the call. ``pick_gpus <want> <total> <forced>``
+#: prints the device list, lowest free first, or fails when too few are free;
+#: a forced job shares the lowest busy ones instead of starting short.
+GPU_FUNCTIONS_SH = "\n".join(
+    (
+        "total_gpus() { _g=$(cat GPUS_NAME 2>/dev/null); "
+        "if [ -z \"$_g\" ]; then _g=$(nvidia-smi -L 2>/dev/null | grep -c '^GPU '); fi; "
+        "case \"$_g\" in ''|*[!0-9]*) echo 0 ;; *) echo \"$_g\" ;; esac; }",
+        "job_gpus() { _g=$(awk '/^GPUS_TAG /{print $3; exit}' \"$1\" 2>/dev/null); "
+        "case \"$_g\" in ''|*[!0-9]*) echo 0 ;; *) echo \"$_g\" ;; esac; }",
+        "pick_gpus() { _taken=\" $(for _e in $(ls -1 running 2>/dev/null); do "
+        "cat \"GPU_DIR/$_e\" 2>/dev/null; echo; done | tr ',\\n' '  ') \"; "
+        "_free=; _busy=; _n=0; _i=0; while [ \"$_i\" -lt \"$2\" ]; do "
+        "case \"$_taken\" in *\" $_i \"*) _busy=\"$_busy $_i\" ;; "
+        "*) _free=\"$_free $_i\"; _n=$((_n+1)) ;; esac; _i=$((_i+1)); done; "
+        "[ \"$_n\" -ge \"$1\" ] || [ \"$3\" = 1 ] || return 1; "
+        "echo $_free $_busy | tr ' ' '\\n' | head -n \"$1\" | paste -sd, -; }",
+    )
+).replace("GPUS_NAME", GPUS_NAME).replace("GPUS_TAG", GPUS_TAG).replace("GPU_DIR", GPU_DIR)
 
 
 def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS) -> str:
@@ -375,6 +411,8 @@ total_memory() {{
   fi
   case "$m" in ''|*[!0-9]*) echo 0 ;; *) echo "$m" ;; esac
 }}
+
+{GPU_FUNCTIONS_SH}
 
 # One sed that stops at the first match; the braces and ;}} keep BSD sed happy.
 header() {{ sed -n "/^$2/{{s|^$2 *||p;q;}}" "$1" 2>/dev/null; }}
@@ -458,7 +496,7 @@ reap() {{
     # An empty pid file means the job could not be started at all; either way
     # it is over, and leaving it in running/ would hold its cores for ever.
     mv "running/$entry" "done/$entry" 2>/dev/null
-    rm -f "pids/$entry"
+    rm -f "pids/$entry" "{GPU_DIR}/$entry"
   done
 }}
 
@@ -486,13 +524,18 @@ start_entry() {{
   # Claiming a job *is* moving it: two runners cannot both win this mv, so
   # no job is ever dispatched twice.
   mv "queue/$entry" "running/$entry" 2>/dev/null || return
+  # Recorded before the start, so the next pick in this pass sees them taken.
+  if [ -n "$2" ]; then mkdir -p {GPU_DIR}; echo "$2" > "{GPU_DIR}/$entry"; fi
   # The job script redirects its own output, so the wrapper's streams go
   # nowhere. The braces matter: `A && nohup B & echo $!` backgrounds the
   # whole list, and the subshell then holds this runner's stdout open until
   # the job ends -- which would stall the queue behind it.
   # Its own process group, so cancelling it cannot reach this runner or the
   # jobs beside it.
-  ( {{ $SETSID nohup bash "running/$entry" > /dev/null 2>&1 < /dev/null & }} && echo $! ) \\
+  # Only for a job that asked: an empty CUDA_VISIBLE_DEVICES hides every GPU,
+  # and a job that reserved none has always seen whatever the machine has.
+  ( if [ -n "$2" ]; then export CUDA_VISIBLE_DEVICES="$2"; fi
+    {{ $SETSID nohup bash "running/$entry" > /dev/null 2>&1 < /dev/null & }} && echo $! ) \\
     > "tmp/$entry.pid" 2>/dev/null
   # Written then moved, as the exit code is: `>` empties pids/ before the
   # pid is in it, and a cancel reading it then found nothing to kill and
@@ -506,7 +549,14 @@ dispatch_forced() {{
     entry=${{marker##*/}}
     if [ -f "queue/$entry" ]; then
       ready "$entry" || continue
-      start_entry "$entry"
+      devs=
+      wantgpu=$(job_gpus "queue/$entry")
+      if [ "$wantgpu" -gt 0 ]; then
+        gpucap=$(total_gpus)
+        [ "$wantgpu" -gt "$gpucap" ] && wantgpu=$gpucap
+        [ "$wantgpu" -gt 0 ] && devs=$(pick_gpus "$wantgpu" "$gpucap" 1)
+      fi
+      start_entry "$entry" "$devs"
     elif [ -f "tmp/$entry" ] || [ -f "held/$entry" ]; then
       continue
     fi
@@ -524,6 +574,7 @@ dispatch() {{
   # and most passes start nothing: the queue is empty or every slot is busy.
   [ "$(count running)" -lt "$(slots)" ] || return 0
   cap=
+  gpucap=
   # Sorted on the number itself, not as text: past 9999 the padding runs out
   # and `sort` puts job_10000 before job_9999, which is the dispatch order
   # inverted at exactly the point a queue has been busy for a long time.
@@ -552,7 +603,19 @@ dispatch() {{
     if [ "$memcap" -gt 0 ] && [ $(($(used_memory) + wantmem)) -gt "$memcap" ]; then
       break
     fi
-    start_entry "$entry"
+    # GPUs are the third budget, held by device rather than by sum: the job
+    # waits until enough are free, then is told which through
+    # CUDA_VISIBLE_DEVICES. nvidia-smi is asked only once a job wants one.
+    devs=
+    wantgpu=$(job_gpus "queue/$entry")
+    if [ "$wantgpu" -gt 0 ]; then
+      [ -n "$gpucap" ] || gpucap=$(total_gpus)
+      [ "$wantgpu" -gt "$gpucap" ] && wantgpu=$gpucap
+      if [ "$wantgpu" -gt 0 ]; then
+        devs=$(pick_gpus "$wantgpu" "$gpucap" 0) || break
+      fi
+    fi
+    start_entry "$entry" "$devs"
   done
 }}
 
@@ -652,7 +715,9 @@ def runner_script_name(version: str) -> str:
     return f"moleditpy_runner_v{version}.sh"
 
 
-def setup_command(directory: str, slots: int, cores: int, memory_mb: int = 0) -> str:
+def setup_command(
+    directory: str, slots: int, cores: int, memory_mb: int = 0, gpus: Optional[int] = None
+) -> str:
     """Everything a submission has to settle before queueing, in one call.
 
     Four round trips became one. Each of them was a separate ``ssh`` process,
@@ -681,6 +746,7 @@ def setup_command(directory: str, slots: int, cores: int, memory_mb: int = 0) ->
         set_slots_command(directory, slots),
         set_cores_command(directory, cores),
         set_memory_command(directory, memory_mb),
+        set_gpus_command(directory, gpus),
         report,
     ]
     return "; ".join(parts)
@@ -833,6 +899,15 @@ def force_command(directory: str, entry: str) -> str:
         # Cancelled in between: nothing will ever reap this pid file.
         f'[ -e "done/{entry}" ] && rm -f "pids/{entry}"; echo {NOT_QUEUED}; exit 0; fi; '
         f"SETSID={SETSID_PREFIX}; "
+        # A forced job takes free GPUs first and shares busy ones past that,
+        # as the helper's own forced dispatch does.
+        + GPU_FUNCTIONS_SH.replace("\n", "; ")
+        + "; "
+        f'_w=$(job_gpus "running/{entry}"); _d=; '
+        'if [ "$_w" -gt 0 ]; then _t=$(total_gpus); [ "$_w" -gt "$_t" ] && _w=$_t; '
+        '[ "$_w" -gt 0 ] && _d=$(pick_gpus "$_w" "$_t" 1); fi; '
+        f'if [ -n "$_d" ]; then mkdir -p {GPU_DIR}; echo "$_d" > "{GPU_DIR}/{entry}"; '
+        "export CUDA_VISIBLE_DEVICES=$_d; fi; "
         f'( {{ $SETSID nohup bash "running/{entry}" > /dev/null 2>&1 < /dev/null & }} && echo $! ) '
         f'> "tmp/{entry}.pid" 2>/dev/null; '
         f'mv -f "tmp/{entry}.pid" "pids/{entry}" 2>/dev/null; echo {FORCED}'
@@ -843,12 +918,16 @@ def queue_detail_command(directory: str) -> str:
     """The queue as the helper sees it: what runs, what waits, and its limits.
 
     Lines of ``paused 1``, ``limit <name> <value>`` and
-    ``entry <running|queue> <entry> <cores> <memory_mb> <priority>``. Read on request
+    ``entry <running|queue> <entry> <cores> <memory_mb> <priority> <gpus> [<devices>]``,
+    the devices only for a running job that was given some. Read on request
     only -- one ``awk`` per entry is nothing for a person asking, and too much
     for every poll.
     """
-    limits = " ".join((SLOTS_NAME, CORES_NAME, MEMORY_NAME))
-    awk = f"awk '/^{CORES_TAG}/{{c=$3}} /^{MEMORY_TAG}/{{m=$3}} /^{PRIORITY_TAG}/{{p=$3}} END{{print c+0, m+0, p+0}}'"
+    limits = " ".join((SLOTS_NAME, CORES_NAME, MEMORY_NAME, GPUS_NAME))
+    awk = (
+        f"awk '/^{CORES_TAG}/{{c=$3}} /^{MEMORY_TAG}/{{m=$3}} /^{PRIORITY_TAG}/{{p=$3}} "
+        f"/^{GPUS_TAG}/{{g=$3}} END{{print c+0, m+0, p+0, g+0}}'"
+    )
     return (
         f"cd {quote(directory)} 2>/dev/null || exit 0; "
         f"if [ -f {PAUSED_NAME} ]; then echo paused 1; fi; "
@@ -858,8 +937,10 @@ def queue_detail_command(directory: str) -> str:
         'for e in $(ls -1 "$d" 2>/dev/null); do '
         f'v=$({awk} "$d/$e" 2>/dev/null); '
         f'if [ -f "{PRIORITY_DIR}/$e" ]; then '
-        f'p=$(cat "{PRIORITY_DIR}/$e"); v="$(echo "$v" | cut -d\' \' -f1-2) $p"; fi; '
-        'echo "entry $d $e $v"; '
+        f'p=$(cat "{PRIORITY_DIR}/$e"); '
+        'v="$(echo "$v" | cut -d\' \' -f1-2) $p $(echo "$v" | cut -d\' \' -f4)"; fi; '
+        f'x=$(cat "{GPU_DIR}/$e" 2>/dev/null); '
+        'echo "entry $d $e $v $x"; '
         "done; done"
     )
 
@@ -896,6 +977,11 @@ def parse_queue_detail(stdout: str) -> dict:
                     and re.fullmatch(r"-?[0-9]{1,4}", parts[5])
                     and MIN_PRIORITY <= int(parts[5]) <= MAX_PRIORITY
                     else 0
+                ),
+                # Absent from a report by a helper from before GPUs: none.
+                "gpus": int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else 0,
+                "gpu_devices": (
+                    [int(d) for d in parts[7].split(",") if d.isdigit()] if len(parts) > 7 else []
                 ),
             }
             item["held"] = parts[1] == "held"
@@ -1012,6 +1098,25 @@ def set_memory_command(directory: str, memory_mb: int) -> str:
     return f"cd {quote(directory)} 2>/dev/null && echo {value} > {MEMORY_NAME}"
 
 
+def gpus_for(host) -> Optional[int]:
+    """The GPU budget to hand the helper: None lets it count them itself."""
+    if getattr(host, "runner_detect", False):
+        return None
+    return max(0, int(getattr(host, "runner_gpus", 0) or 0))
+
+
+def set_gpus_command(directory: str, gpus: Optional[int]) -> str:
+    """Change how many GPUs the runner may hand out; None counts them.
+
+    Unlike cores, 0 is a budget and is written: a host whose profile says it
+    has no GPUs must not start counting them behind the user's back.
+    """
+    path = quote(f"{directory.rstrip('/')}/{GPUS_NAME}")
+    if gpus is None:
+        return f"rm -f {path}"
+    return f"cd {quote(directory)} 2>/dev/null && echo {max(0, int(gpus))} > {GPUS_NAME}"
+
+
 def set_cores_command(directory: str, cores: int) -> str:
     """Change how many cores the runner may hand out. 0 restores ``nproc``."""
     value = max(0, int(cores))
@@ -1054,6 +1159,12 @@ __all__: List[str] = [
     "VERSION_NAME",
     "MEMORY_NAME",
     "MEMORY_TAG",
+    "GPUS_NAME",
+    "GPUS_TAG",
+    "GPU_DIR",
+    "GPU_FUNCTIONS_SH",
+    "gpus_for",
+    "set_gpus_command",
     "PAUSED_NAME",
     "UNLIMITED_SLOTS",
     "slots_for",

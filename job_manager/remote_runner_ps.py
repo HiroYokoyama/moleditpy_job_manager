@@ -26,7 +26,7 @@ startup rather than the life of the queue.
 
 from __future__ import annotations
 
-from typing import List
+from typing import List, Optional
 
 from .remote_runner import (
     AFTER_TAG,
@@ -48,6 +48,9 @@ from .remote_runner import (
     STATUS_BLOCKED,
     SUBDIRS,
     FORCED_DIR,
+    GPU_DIR,
+    GPUS_NAME,
+    GPUS_TAG,
     require_entry,
 )
 from .schedulers.windows import ps_quote
@@ -68,6 +71,39 @@ _PS_ARGS = "'-NoProfile','-ExecutionPolicy','Bypass','-File'"
 _PS_SHELL = (
     "if ($PSEdition -eq 'Core') { Join-Path $PSHOME 'pwsh.exe' } "
     "else { Join-Path $PSHOME 'powershell.exe' }"
+)
+
+
+#: The GPU half of the helper, as in the bash flavour: one function per line so
+#: :func:`force_command` can carry it too. ``Select-Gpus <want> <total>
+#: <forced>`` returns the device list, lowest free first, or $null when too few
+#: are free; a forced job shares the lowest busy ones instead of starting short.
+#: nvidia-smi is looked for under NVSMI as well, where older drivers leave it
+#: off PATH.
+_PS_GPU_FUNCTIONS = (
+    "function Get-TotalGpus { "
+    f"$v = Get-Content -LiteralPath {ps_quote(GPUS_NAME)} -ErrorAction SilentlyContinue "
+    "| Select-Object -First 1; if ($v -match '^\\d+$') { return [int]$v }; "
+    "$smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue | Select-Object -First 1 "
+    "-ExpandProperty Source; if (-not $smi) { "
+    "$smi = Join-Path $env:ProgramFiles 'NVIDIA Corporation\\NVSMI\\nvidia-smi.exe'; "
+    "if (-not (Test-Path -LiteralPath $smi)) { return 0 } }; "
+    "try { return @(& $smi -L 2>$null | Where-Object { $_ -match '^GPU ' }).Count } "
+    "catch { return 0 } }",
+    "function Get-JobGpus($path) { "
+    "foreach ($line in (Get-Content -LiteralPath $path -ErrorAction SilentlyContinue)) { "
+    f"if ($line.StartsWith({ps_quote(GPUS_TAG)})) {{ "
+    f"$v = $line.Substring({len(GPUS_TAG)}).Trim(); "
+    "if ($v -match '^\\d+$') { return [int]$v }; return 0 } }; return 0 }",
+    "function Select-Gpus($want, $total, $forced) { $taken = @{}; "
+    "foreach ($f in @(Get-ChildItem -LiteralPath 'running' -File -ErrorAction SilentlyContinue)) { "
+    f"$d = Get-Content -LiteralPath (Join-Path {ps_quote(GPU_DIR)} $f.Name) "
+    "-ErrorAction SilentlyContinue | Select-Object -First 1; "
+    "if ($d) { foreach ($n in ($d -split ',')) { if ($n -match '^\\d+$') { $taken[[int]$n] = $true } } } }; "
+    "$free = @(); $busy = @(); for ($i = 0; $i -lt $total; $i++) { "
+    "if ($taken.ContainsKey($i)) { $busy += $i } else { $free += $i } }; "
+    "if ($free.Count -lt $want -and -not $forced) { return $null }; "
+    "return ((@($free) + @($busy) | Select-Object -First $want) -join ',') }",
 )
 
 
@@ -101,6 +137,7 @@ def build_job_script(
     cores: int = 1,
     memory_mb: int = 0,
     priority: int = 0,
+    gpus: int = 0,
 ) -> str:
     """The small script the queue holds for one job.
 
@@ -116,6 +153,8 @@ def build_job_script(
     lines.append(f"{CORES_TAG} {max(1, int(cores or 1))}")
     if int(memory_mb or 0) > 0:
         lines.append(f"{MEMORY_TAG} {int(memory_mb)}")
+    if int(gpus or 0) > 0:
+        lines.append(f"{GPUS_TAG} {int(gpus)}")
     if after_job_id:
         if not str(after_job_id).isalnum() or not str(after_job_id).isascii():
             raise ValueError("Invalid predecessor job identifier")
@@ -200,6 +239,8 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "    }",
             "    return ''",
             "}",
+            "",
+            *_PS_GPU_FUNCTIONS,
             "",
             "function Get-JobPriority($path) {",
             f"    $override = Join-Path {ps_quote(PRIORITY_DIR)} ([IO.Path]::GetFileName($path))",
@@ -311,6 +352,8 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "-Destination ('done\\' + $entry) -ErrorAction SilentlyContinue",
             "        Remove-Item -LiteralPath ('pids\\' + $entry) -Force "
             "-ErrorAction SilentlyContinue",
+            f"        Remove-Item -LiteralPath ({ps_quote(GPU_DIR + chr(92))} + $entry) -Force "
+            "-ErrorAction SilentlyContinue",
             "    }",
             "}",
             "",
@@ -334,16 +377,28 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "    return $false",
             "}",
             "",
-            "function Start-Entry($entry) {",
+            "function Start-Entry($entry, $devs) {",
             "    # Claiming a job *is* moving it: Move-Item fails when the",
             "    # destination exists, so two runners cannot both win.",
             "    try {",
             "        Move-Item -LiteralPath ('queue\\' + $entry) "
             "-Destination ('running\\' + $entry) -ErrorAction Stop",
             "    } catch { return }",
+            # Recorded before the start, so the next pick in this pass sees
+            # them taken. Only for a job that asked: an empty
+            # CUDA_VISIBLE_DEVICES hides every GPU. The runner's own value is
+            # put back for the jobs after it.
+            "    $savedDevices = $env:CUDA_VISIBLE_DEVICES",
+            "    if ($devs) {",
+            f"        [IO.Directory]::CreateDirectory((Join-Path $__moleditpy_dir {ps_quote(GPU_DIR)})) | Out-Null",
+            f"        Set-Content -Path ({ps_quote(GPU_DIR + chr(92))} + $entry) -Value $devs -Encoding ascii",
+            "        $env:CUDA_VISIBLE_DEVICES = $devs",
+            "    }",
+            "    try {",
             "    $proc = Start-Process -FilePath $__moleditpy_shell -ArgumentList "
             f"{_PS_ARGS},(Join-Path $__moleditpy_dir ('running\\' + $entry)) "
             "-WorkingDirectory $__moleditpy_dir -WindowStyle Hidden -PassThru",
+            "    } finally { if ($devs) { $env:CUDA_VISIBLE_DEVICES = $savedDevices } }",
             # Written then moved, as in the bash runner: Set-Content creates
             # the file before it writes the id, and a cancel reading it then
             # found nothing to kill and reported success.
@@ -357,7 +412,14 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "        $entry = $f.Name",
             "        if (Test-Path -LiteralPath ('queue\\' + $entry)) {",
             "            if (-not (Test-Ready $entry)) { continue }",
-            "            Start-Entry $entry",
+            "            $devs = ''",
+            "            $wantgpu = Get-JobGpus ('queue\\' + $entry)",
+            "            if ($wantgpu -gt 0) {",
+            "                $gpucap = Get-TotalGpus",
+            "                if ($wantgpu -gt $gpucap) { $wantgpu = $gpucap }",
+            "                if ($wantgpu -gt 0) { $devs = Select-Gpus $wantgpu $gpucap 1 }",
+            "            }",
+            "            Start-Entry $entry $devs",
             "        } elseif ((Test-Path -LiteralPath ('tmp\\' + $entry)) -or (Test-Path -LiteralPath ('held\\' + $entry))) { continue }",
             "        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue",
             "    }",
@@ -373,6 +435,7 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "    if ((Get-DirCount 'running') -ge (Get-Slots)) { return }",
             "    $cap = $null",
             "    $memcap = $null",
+            "    $gpucap = $null",
             # Sorted on the number itself, not as text: past 9999 the padding
             # runs out and job_10000 sorts before job_9999, inverting the
             # dispatch order exactly when a queue has been busy a long time.
@@ -404,7 +467,19 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "        if ($memcap -gt 0 -and ((Get-UsedMemory) + $wantmem) -gt $memcap) {",
             "            break",
             "        }",
-            "        Start-Entry $entry",
+            "        # GPUs are the third budget, held by device rather than by sum.",
+            "        # nvidia-smi is asked only once a job wants one.",
+            "        $devs = ''",
+            "        $wantgpu = Get-JobGpus ('queue\\' + $entry)",
+            "        if ($wantgpu -gt 0) {",
+            "            if ($null -eq $gpucap) { $gpucap = Get-TotalGpus }",
+            "            if ($wantgpu -gt $gpucap) { $wantgpu = $gpucap }",
+            "            if ($wantgpu -gt 0) {",
+            "                $devs = Select-Gpus $wantgpu $gpucap 0",
+            "                if ($null -eq $devs) { break }",
+            "            }",
+            "        }",
+            "        Start-Entry $entry $devs",
             "    }",
             "}",
             "",
@@ -481,7 +556,9 @@ def runner_script_name(version: str) -> str:
     return f"moleditpy_runner_v{version}.ps1"
 
 
-def setup_command(directory: str, slots: int, cores: int, memory_mb: int = 0) -> str:
+def setup_command(
+    directory: str, slots: int, cores: int, memory_mb: int = 0, gpus: Optional[int] = None
+) -> str:
     """Prepare, set the limits, and report the runner script already there."""
     version_path = ps_quote(_join(directory, VERSION_NAME))
     prefix = ps_quote(_join(directory, "moleditpy_runner_v"))
@@ -490,6 +567,7 @@ def setup_command(directory: str, slots: int, cores: int, memory_mb: int = 0) ->
         set_slots_command(directory, slots),
         set_cores_command(directory, cores),
         set_memory_command(directory, memory_mb),
+        set_gpus_command(directory, gpus),
         # Reported only when the script that version names is really still
         # there: a version whose file has been deleted would have the caller
         # skip the upload and then start a runner that does not exist.
@@ -646,6 +724,16 @@ def force_command(directory: str, entry: str) -> str:
         "-ErrorAction Stop } catch { "
         f"if (Test-Path -LiteralPath {finished}) {{ Remove-Item -LiteralPath {pid_file} "
         f"-Force -ErrorAction SilentlyContinue }}; '{NOT_QUEUED}'; exit 0 }}; "
+        # Free GPUs first and busy ones past that, as the helper's forced
+        # dispatch does. This process only starts the job, so the variable
+        # needs no restoring.
+        + "; ".join(_PS_GPU_FUNCTIONS)
+        + f"; $w = Get-JobGpus {ps_quote(running)}; $d = ''; "
+        "if ($w -gt 0) { $t = Get-TotalGpus; if ($w -gt $t) { $w = $t }; "
+        "if ($w -gt 0) { $d = Select-Gpus $w $t 1 } }; "
+        f"if ($d) {{ New-Item -ItemType Directory -Force -Path {ps_quote(GPU_DIR)} | Out-Null; "
+        f"Set-Content -Path {ps_quote(_join(GPU_DIR, entry))} -Value $d -Encoding ascii; "
+        "$env:CUDA_VISIBLE_DEVICES = $d }; "
         f"$__moleditpy_shell = {_PS_SHELL}; "
         f"$proc = Start-Process -FilePath $__moleditpy_shell -ArgumentList {_PS_ARGS},"
         f"{ps_quote(_join(directory, running))} "
@@ -663,10 +751,13 @@ def queue_detail_command(directory: str) -> str:
     The same lines, so :func:`remote_runner.parse_queue_detail` reads both.
     """
     quoted = ps_quote(directory)
-    limits = ",".join(ps_quote(name) for name in (SLOTS_NAME, CORES_NAME, MEMORY_NAME))
+    limits = ",".join(
+        ps_quote(name) for name in (SLOTS_NAME, CORES_NAME, MEMORY_NAME, GPUS_NAME)
+    )
     cores_tag = ps_quote(CORES_TAG)
     memory_tag = ps_quote(MEMORY_TAG)
     priority_tag = ps_quote(PRIORITY_TAG)
+    gpus_tag = ps_quote(GPUS_TAG)
     return (
         f"if (-not (Test-Path -LiteralPath {quoted})) {{ exit 0 }}; "
         f"Set-Location -LiteralPath {quoted}; "
@@ -676,17 +767,21 @@ def queue_detail_command(directory: str) -> str:
         'if ($v) { "limit $n $v" } }; '
         "foreach ($d in @('running','held','queue')) { "
         "foreach ($f in @(Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue)) { "
-        "$c = 0; $m = 0; $p = 0; "
+        "$c = 0; $m = 0; $p = 0; $g = 0; "
         "foreach ($line in (Get-Content -LiteralPath $f.FullName -ErrorAction SilentlyContinue)) { "
         f"if ($line.StartsWith({cores_tag})) {{ $v = $line.Substring({len(CORES_TAG)}).Trim(); "
         r"if ($v -match '^\d+$') { $c = [int]$v } }; "
         f"if ($line.StartsWith({memory_tag})) {{ $v = $line.Substring({len(MEMORY_TAG)}).Trim(); "
         r"if ($v -match '^\d+$') { $m = [int]$v } }; "
+        f"if ($line.StartsWith({gpus_tag})) {{ $v = $line.Substring({len(GPUS_TAG)}).Trim(); "
+        r"if ($v -match '^\d+$') { $g = [int]$v } }; "
         f"if ($line.StartsWith({priority_tag})) {{ $p = $line.Substring({len(PRIORITY_TAG)}).Trim() }} }}; "
         f"$override = Join-Path {ps_quote(PRIORITY_DIR)} $f.Name; "
         "if (Test-Path -LiteralPath $override) { $p = Get-Content -LiteralPath $override | Select-Object -First 1 }; "
         f"if ($p -notmatch '^-?[0-9]{{1,4}}$' -or [int]$p -lt {MIN_PRIORITY} -or [int]$p -gt {MAX_PRIORITY}) {{ $p = 0 }}; "
-        '"entry $d $($f.Name) $c $m $p" } }'
+        f"$x = Get-Content -LiteralPath (Join-Path {ps_quote(GPU_DIR)} $f.Name) "
+        "-ErrorAction SilentlyContinue | Select-Object -First 1; "
+        '"entry $d $($f.Name) $c $m $p $g $x".TrimEnd() } }'
     )
 
 
@@ -771,6 +866,14 @@ def set_memory_command(directory: str, memory_mb: int) -> str:
     return f"Set-Content -Path {path} -Value {value} -Encoding ascii"
 
 
+def set_gpus_command(directory: str, gpus: Optional[int]) -> str:
+    """The PowerShell half of :func:`remote_runner.set_gpus_command`."""
+    path = ps_quote(_join(directory, GPUS_NAME))
+    if gpus is None:
+        return f"Remove-Item -LiteralPath {path} -Force -ErrorAction SilentlyContinue"
+    return f"Set-Content -Path {path} -Value {max(0, int(gpus))} -Encoding ascii"
+
+
 def set_cores_command(directory: str, cores: int) -> str:
     """Change how many cores the runner may hand out. 0 restores the default."""
     path = ps_quote(_join(directory, CORES_NAME))
@@ -810,6 +913,7 @@ __all__: List[str] = [
     "queue_detail_command",
     "release_command",
     "set_cores_command",
+    "set_gpus_command",
     "set_memory_command",
     "set_slots_command",
     "setup_command",

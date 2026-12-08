@@ -567,8 +567,14 @@ class JobServerBackend:
             raise ValueError("Input files must have distinct basenames")
         key = str(uuid.uuid5(uuid.NAMESPACE_URL, job.id))
         capabilities = self.client.request("GET", "/capabilities")
-        if job.note and "job_notes" not in set(capabilities.get("features") or ()):
+        features = set(capabilities.get("features") or ())
+        if job.note and "job_notes" not in features:
             raise ValueError("This Job Server does not accept notes; update it to 1.8 or later")
+        gpus = int(getattr(preset, "gpus", 0) or 0)
+        if gpus < 0:
+            raise ValueError("Invalid GPU request")
+        if gpus and "gpus" not in features:
+            raise ValueError("This Job Server does not reserve GPUs; update it to 1.10 or later")
         spec = {
             "name": job.name,
             # The job's own script is the only place a server host can set up its
@@ -580,6 +586,8 @@ class JobServerBackend:
                 "cpus_per_task": preset.cpus_per_task,
                 "memory_mb": memory,
                 "walltime_seconds": hours * 3600 + minutes * 60 + seconds,
+                # Only when asked for: a server older than 1.10 refuses the field.
+                **({"gpus": gpus} if gpus else {}),
             },
             "fetch_globs": preset.fetch_globs,
             "auto_download": job.auto_download,
