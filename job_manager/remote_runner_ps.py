@@ -751,9 +751,7 @@ def queue_detail_command(directory: str) -> str:
     The same lines, so :func:`remote_runner.parse_queue_detail` reads both.
     """
     quoted = ps_quote(directory)
-    limits = ",".join(
-        ps_quote(name) for name in (SLOTS_NAME, CORES_NAME, MEMORY_NAME, GPUS_NAME)
-    )
+    limits = ",".join(ps_quote(name) for name in (SLOTS_NAME, CORES_NAME, MEMORY_NAME, GPUS_NAME))
     cores_tag = ps_quote(CORES_TAG)
     memory_tag = ps_quote(MEMORY_TAG)
     priority_tag = ps_quote(PRIORITY_TAG)

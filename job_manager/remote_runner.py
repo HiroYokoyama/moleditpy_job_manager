@@ -344,22 +344,27 @@ def build_job_script(
 #: ``total`` are live around the call. ``pick_gpus <want> <total> <forced>``
 #: prints the device list, lowest free first, or fails when too few are free;
 #: a forced job shares the lowest busy ones instead of starting short.
-GPU_FUNCTIONS_SH = "\n".join(
-    (
-        "total_gpus() { _g=$(cat GPUS_NAME 2>/dev/null); "
-        "if [ -z \"$_g\" ]; then _g=$(nvidia-smi -L 2>/dev/null | grep -c '^GPU '); fi; "
-        "case \"$_g\" in ''|*[!0-9]*) echo 0 ;; *) echo \"$_g\" ;; esac; }",
-        "job_gpus() { _g=$(awk '/^GPUS_TAG /{print $3; exit}' \"$1\" 2>/dev/null); "
-        "case \"$_g\" in ''|*[!0-9]*) echo 0 ;; *) echo \"$_g\" ;; esac; }",
-        "pick_gpus() { _taken=\" $(for _e in $(ls -1 running 2>/dev/null); do "
-        "cat \"GPU_DIR/$_e\" 2>/dev/null; echo; done | tr ',\\n' '  ') \"; "
-        "_free=; _busy=; _n=0; _i=0; while [ \"$_i\" -lt \"$2\" ]; do "
-        "case \"$_taken\" in *\" $_i \"*) _busy=\"$_busy $_i\" ;; "
-        "*) _free=\"$_free $_i\"; _n=$((_n+1)) ;; esac; _i=$((_i+1)); done; "
-        "[ \"$_n\" -ge \"$1\" ] || [ \"$3\" = 1 ] || return 1; "
-        "echo $_free $_busy | tr ' ' '\\n' | head -n \"$1\" | paste -sd, -; }",
+GPU_FUNCTIONS_SH = (
+    "\n".join(
+        (
+            "total_gpus() { _g=$(cat GPUS_NAME 2>/dev/null); "
+            "if [ -z \"$_g\" ]; then _g=$(nvidia-smi -L 2>/dev/null | grep -c '^GPU '); fi; "
+            'case "$_g" in \'\'|*[!0-9]*) echo 0 ;; *) echo "$_g" ;; esac; }',
+            "job_gpus() { _g=$(awk '/^GPUS_TAG /{print $3; exit}' \"$1\" 2>/dev/null); "
+            'case "$_g" in \'\'|*[!0-9]*) echo 0 ;; *) echo "$_g" ;; esac; }',
+            'pick_gpus() { _taken=" $(for _e in $(ls -1 running 2>/dev/null); do '
+            "cat \"GPU_DIR/$_e\" 2>/dev/null; echo; done | tr ',\\n' '  ') \"; "
+            '_free=; _busy=; _n=0; _i=0; while [ "$_i" -lt "$2" ]; do '
+            'case "$_taken" in *" $_i "*) _busy="$_busy $_i" ;; '
+            '*) _free="$_free $_i"; _n=$((_n+1)) ;; esac; _i=$((_i+1)); done; '
+            '[ "$_n" -ge "$1" ] || [ "$3" = 1 ] || return 1; '
+            "echo $_free $_busy | tr ' ' '\\n' | head -n \"$1\" | paste -sd, -; }",
+        )
     )
-).replace("GPUS_NAME", GPUS_NAME).replace("GPUS_TAG", GPUS_TAG).replace("GPU_DIR", GPU_DIR)
+    .replace("GPUS_NAME", GPUS_NAME)
+    .replace("GPUS_TAG", GPUS_TAG)
+    .replace("GPU_DIR", GPU_DIR)
+)
 
 
 def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS) -> str:
@@ -898,11 +903,9 @@ def force_command(directory: str, entry: str) -> str:
         f'if ! mv "queue/{entry}" "running/{entry}" 2>/dev/null; then '
         # Cancelled in between: nothing will ever reap this pid file.
         f'[ -e "done/{entry}" ] && rm -f "pids/{entry}"; echo {NOT_QUEUED}; exit 0; fi; '
-        f"SETSID={SETSID_PREFIX}; "
+        f"SETSID={SETSID_PREFIX}; " + GPU_FUNCTIONS_SH.replace("\n", "; ") + "; "
         # A forced job takes free GPUs first and shares busy ones past that,
         # as the helper's own forced dispatch does.
-        + GPU_FUNCTIONS_SH.replace("\n", "; ")
-        + "; "
         f'_w=$(job_gpus "running/{entry}"); _d=; '
         'if [ "$_w" -gt 0 ]; then _t=$(total_gpus); [ "$_w" -gt "$_t" ] && _w=$_t; '
         '[ "$_w" -gt 0 ] && _d=$(pick_gpus "$_w" "$_t" 1); fi; '
