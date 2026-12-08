@@ -365,6 +365,7 @@ somebody's input by accident is worse than an error.
 | `name` | Job name; defaults to the input's filename |
 | `queue`, `account`, `walltime` | Passed to the scheduler |
 | `nodes`, `ntasks`, `cpus_per_task`, `memory` | The resource request |
+| `gpus` | NVIDIA GPUs, default 0: SLURM `--gres=gpu:N`, PBS `ngpus=N`, reserved and pinned through `CUDA_VISIBLE_DEVICES` by the helper queue and Job Server 1.10+. More than a helper host's typed-in GPU budget is refused |
 | `priority` | Helper queue only: integer −1000 to 1000, default 0. Higher runs first; ties keep submission order |
 | `modules`, `pre_commands`, `extra_directives` | Added to the generated script |
 | `submit_options` | Extra arguments for the submit command (`qsub <these> script`), after the host's own |

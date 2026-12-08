@@ -138,7 +138,9 @@ Rules that keep a submission correct:
 - Declare `--cpus` and `--memory` to match what the calculation will
   actually use. On a helper-queue host those declarations are how several
   agents share one machine: jobs start only when their requests fit the
-  remaining budget.
+  remaining budget. A CUDA job adds `--gpus N`; it is pinned to that many
+  free GPUs through `CUDA_VISIBLE_DEVICES`, and a job without `--gpus`
+  gets none.
 - A job that asks for nothing waits for nothing. On a Job Server host,
   `--cpus 0 --memory 0` reserves no budget, so the job starts at once
   even when the budget is fully reserved — the shape for a test or check

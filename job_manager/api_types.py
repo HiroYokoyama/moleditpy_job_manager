@@ -54,6 +54,7 @@ PRESET_FIELDS = {
     "ntasks": int,
     "cpus_per_task": int,
     "memory": str,
+    "gpus": int,
     "modules": list,
     "pre_commands": list,
     "extra_directives": list,

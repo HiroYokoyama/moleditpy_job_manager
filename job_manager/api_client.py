@@ -429,6 +429,7 @@ def build_parser(prog: str = "moleditpy-job") -> argparse.ArgumentParser:
     submit.add_argument("--ntasks", type=int)
     submit.add_argument("--cpus", type=int, dest="cpus_per_task")
     submit.add_argument("--memory", default="", help="e.g. 16GB")
+    submit.add_argument("--gpus", type=int, help="NVIDIA GPUs to reserve (0 for none)")
     submit.add_argument("--module", action="append", default=[], dest="modules")
     submit.add_argument("--pre", action="append", default=[], dest="pre_commands")
     submit.add_argument("--fetch", action="append", default=[], dest="fetch_globs")
@@ -559,7 +560,7 @@ def _submit_fields(args: argparse.Namespace) -> Dict[str, Any]:
     ):
         if getattr(args, key, ""):
             fields[key] = getattr(args, key)
-    for key in ("nodes", "ntasks", "cpus_per_task", "priority"):
+    for key in ("nodes", "ntasks", "cpus_per_task", "gpus", "priority"):
         if getattr(args, key, None) is not None:
             fields[key] = getattr(args, key)
     for key in ("modules", "pre_commands", "fetch_globs", "extra_directives", "relay_filenames"):

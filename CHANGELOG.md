@@ -6,6 +6,10 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.21.1 — 2026-12-09
+
+- The local API and `moleditpy-job submit --gpus N` can request NVIDIA GPUs, as the submit window's GPUs field does. `/ping` lists `gpus` among the submit fields. As in the submit window, a request above a helper host's typed-in GPU budget is refused.
+
 ## 3.21.0 — 2026-12-09
 
 - NVIDIA GPUs can be requested. A preset gains a GPUs field: SLURM gets `#SBATCH --gres=gpu:N`, PBS gets `ngpus=N` on its nodes line, and a Job Server 1.10 or later reserves them (an older server refuses the request before anything is uploaded).
