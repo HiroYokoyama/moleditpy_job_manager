@@ -136,9 +136,12 @@ def main():
             hosts_window.resize(850, 480)
             hosts_window.show()
             app.processEvents()
-            for host, cores, threads, load, total, free in (
-                (hosts[0], 8, 16, 10.2, 32768, 16384),
-                (hosts[1], 32, 64, 25.6, 131072, 98304),
+            # The workstation has two NVIDIA GPUs, so its card shows the GPU
+            # meter too; the cluster's login node has none.
+            workstation_gpus = ((88.0, 9800, 16303), (72.0, 6100, 16303))
+            for host, cores, threads, load, total, free, gpus in (
+                (hosts[0], 8, 16, 10.2, 32768, 16384, workstation_gpus),
+                (hosts[1], 32, 64, 25.6, 131072, 98304, ()),
             ):
                 hosts_window.cards[host.id].show_stats(
                     HostStats(
@@ -148,6 +151,7 @@ def main():
                         loadavg=(load / 2, load / 2 - 0.3, load / 2 - 0.5),
                         mem_total_mb=total,
                         mem_free_mb=free,
+                        gpu_usage=gpus,
                     )
                 )
             app.processEvents()
