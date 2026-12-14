@@ -5,7 +5,5 @@ title: "Job Manager"
 authors:
   - family-names: "Yokoyama"
     given-names: "Hiromichi"
-version: "3.22.2"
-date-released: "2026-12-14"
 license: "LGPL-3.0-or-later"
 repository-code: "https://github.com/HiroYokoyama/moleditpy_job_manager"
