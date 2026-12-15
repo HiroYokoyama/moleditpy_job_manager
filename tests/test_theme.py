@@ -482,7 +482,9 @@ class TestActiveJobsBar(HostMonitorTestCase):
         self.assertIn("no active jobs", bar._lbl_count.text())
         self.store.add_job(Job(id="j1", name="mol", state=STATE_RUNNING, submitted_at=1000.0))
         self.service.jobs_changed.emit()
-        bar.refresh()
+        # The signal only arms the coalescing timer; fire it as the loop would.
+        self.assertTrue(bar._pending.isActive())
+        bar._pending.timeout.emit()
         self.assertIn("running", bar._lbl_count.text())
 
     def test_updates_on_job_updated(self):
@@ -494,7 +496,8 @@ class TestActiveJobsBar(HostMonitorTestCase):
         self.store.jobs["j1"].state = STATE_DONE
         self.store.invalidate_chains()
         self.service.job_updated.emit("j1")
-        bar.refresh()
+        self.assertTrue(bar._pending.isActive())
+        bar._pending.timeout.emit()
         self.assertIn("no active jobs", bar._lbl_count.text())
 
     def test_finished_progress_on_summary_bar(self):
@@ -751,7 +754,8 @@ class TestHostCardJobsStrip(HostMonitorTestCase):
         self.assertEqual(card.lbl_job.text(), BLANK)
         self.store.add_job(self._job(id="j1", name="newjob", host_id=self.host.id))
         self.service.jobs_changed.emit()
-        dialog._refresh_card_jobs()
+        self.assertTrue(dialog._refresh_pending.isActive())
+        dialog._refresh_pending.timeout.emit()
         self.assertIn("newjob", card.lbl_job.text())
 
 
