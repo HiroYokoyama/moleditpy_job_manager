@@ -160,7 +160,7 @@ class Dialect:
         it ever leaving the machine -- a previous job's checkpoint or
         geometry, reused by a new one.
         """
-        return f"cp -f {self.quote(source)} {self.quote(destination)}"
+        return f"cp -f -- {self.quote(source)} {self.quote(destination)}"
 
     def relay_lines(self, source_dir: str, filenames: Sequence[str]) -> List[str]:
         """Script lines that copy each of ``filenames`` in from ``source_dir``.
@@ -183,7 +183,8 @@ class Dialect:
         for name in filenames:
             source = remote_paths.join(source_dir, name)
             if "/" in name:
-                lines.append(self.mkdirs(remote_paths.dirname(name)))
+                # ./ so a folder named -x is not read by mkdir as an option.
+                lines.append(self.mkdirs("./" + remote_paths.dirname(name)))
             # Quoted, not interpolated raw: a file name may contain a single
             # quote, which closed the message's own quoting and left the rest
             # of the name being read as shell words.

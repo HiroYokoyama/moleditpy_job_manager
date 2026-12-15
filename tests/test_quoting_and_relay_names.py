@@ -70,5 +70,34 @@ class TestPowerShellQuotesEveryQuote(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), name)
 
 
+@unittest.skipUnless(BASH, "needs bash")
+class TestRelayingANameThatStartsWithADash(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="relay_dash_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.source = os.path.join(self.tmp, "old")
+        self.target = os.path.join(self.tmp, "new")
+        os.makedirs(os.path.join(self.source, "-d"))
+        os.makedirs(self.target)
+        for name, body in (("-x.chk", "flat"), ("-d/y.xyz", "nested")):
+            with open(os.path.join(self.source, name), "w", encoding="utf-8") as handle:
+                handle.write(body)
+
+    def test_the_files_arrive(self):
+        lines = dialect.POSIX.relay_lines(self.source, ["-x.chk", "-d/y.xyz"])
+        result = subprocess.run(
+            [BASH, "-c", "\n".join(["set -e"] + lines)],
+            cwd=self.target,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(os.path.join(self.target, "-x.chk"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "flat")
+        with open(os.path.join(self.target, "-d", "y.xyz"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "nested")
+
+
 if __name__ == "__main__":
     unittest.main()
