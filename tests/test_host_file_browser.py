@@ -340,7 +340,13 @@ class TestLoadingWindow(BrowserTestCase):
         ):
             dialog._open_item(self.first(dialog), as_text=True)
         dialog._loading.canceled.emit()
-        checks[0]({"size": 10})
+        # The same stat as above, so a cancel that did not take would go on
+        # to download and open the file rather than failing on the stat.
+        with patch(
+            "job_manager.runner.stat_host_path",
+            return_value={"type": "file", "exists": True, "size": 10},
+        ):
+            checks[0]({"size": 10})
         self.assertEqual(self.transport.downloads, [])
         on_text.assert_not_called()
         self.assertTrue(dialog.btn_open.isEnabled())
