@@ -146,3 +146,16 @@ class TestTheImportAsks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestADefaultPresetNamedWithAnAsk(unittest.TestCase):
+    def test_it_is_still_the_default(self):
+        data = bundle()
+        data["presets"] = [
+            {"name": "{{ASK:Group}} short", "walltime": "1:00:00"},
+            {"name": "{{ASK:Group}} long", "walltime": "9:00:00"},
+        ]
+        data["default_preset"] = "{{ASK:Group}} long"
+        resolved = resolve_host_bundle(data, {"named:group": "grp01"})
+        names = {preset.id: preset.name for preset in resolved.presets}
+        self.assertEqual(names[resolved.default_preset_id], "grp01 long")

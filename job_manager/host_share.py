@@ -394,7 +394,10 @@ def resolve_host_bundle(
         resolved_preset["host_id"] = host.id
         preset = SubmitPreset.from_dict(resolved_preset)
         presets.append(preset)
-        if default_preset_name and preset.name == default_preset_name and not default_preset_id:
+        # Compared as the preset's name was resolved: a name with an {{ASK}}
+        # in it never equalled the raw default and was silently not set.
+        wanted = _substitute_text(default_preset_name, answer_map, "name", preset_label)
+        if default_preset_name and preset.name == wanted and not default_preset_id:
             default_preset_id = preset.id
 
     return ImportedHostBundle(
