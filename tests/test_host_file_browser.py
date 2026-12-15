@@ -465,11 +465,18 @@ class TestOpening(BrowserTestCase):
         with open(mirror, "w", encoding="utf-8") as handle:
             handle.write("text\n")
         self.folders[""] = ["mirror_copy"]
+        on_text = MagicMock()
         with patch.object(
             HostFileBrowserDialog, "_mirrored_job_dir", return_value=os.path.dirname(mirror)
         ):
-            dialog = self.browser()
-        self.assertEqual(self.first(dialog).text(3), "Mirror (no download needed)")
+            dialog = self.browser(on_text=on_text)
+            self.assertEqual(self.first(dialog).text(3), "Mirror (no download needed)")
+            with patch.object(self.service, "stat_host_path") as stat:
+                dialog._open_item(self.first(dialog), as_text=True)
+        stat.assert_not_called()
+        self.assertEqual(self.transport.downloads, [])
+        on_text.assert_called_once()
+        self.assertEqual(os.path.normcase(on_text.call_args[0][0]), os.path.normcase(mirror))
 
 
 class TestEntryPoints(DialogTestCase):

@@ -1439,8 +1439,9 @@ class TestExportAndClearButtons(DialogTestCase):
 
     def test_cancelling_the_file_dialog_writes_nothing(self):
         with patch("job_manager.jobs_dialog.QFileDialog.getSaveFileName", return_value=("", "")):
-            self.dialog._export(".json")
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "cancelled.json")))
+            with patch.object(JobStore, "export_jobs") as exported:
+                self.dialog._export(".json")
+        exported.assert_not_called()
 
     def test_exporting_an_empty_list_says_so_instead_of_writing(self):
         self.store.jobs = {}
