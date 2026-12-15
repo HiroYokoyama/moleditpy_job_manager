@@ -140,7 +140,9 @@ class TestMovingFiles(unittest.TestCase):
 
     def test_a_missing_source_is_reported(self):
         with self.assertRaises(TransportError):
-            self.transport.upload(os.path.join(self.tmp, "nope.inp"), "x/mol.inp")
+            self.transport.upload(
+                os.path.join(self.tmp, "nope.inp"), os.path.join(self.tmp, "x", "mol.inp")
+            )
 
 
 @unittest.skipUnless(BASH, "no bash available")
