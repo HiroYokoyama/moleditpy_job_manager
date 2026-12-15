@@ -21,16 +21,19 @@ The socket binds **`127.0.0.1` and nothing else**. Reaching it from somewhere
 else is [Tailscale](https://tailscale.com)'s job:
 
 ```bash
-tailscale serve --bg 8770
+tailscale serve --bg --https=8770 8770
 ```
 
-which puts the same page on `https://<machine>.<tailnet>.ts.net/` behind
+which puts the same page on `https://<machine>.<tailnet>.ts.net:8770/` behind
 Tailscale's own identity check. The dialog shows that command with a **Copy**
 button and a **Run** button beside it — Run executes it for you and fills in
 your machine's real tailnet name, so the link underneath is one you can copy
-straight to a phone rather than a placeholder to hand-edit. **Unpublish**
-(`tailscale serve reset`) withdraws it again, and is offered only if this
-dialog is what published it.
+straight to a phone rather than a placeholder to hand-edit. It uses its own HTTPS
+port, so a Job Server published on the same machine at the default
+`https://<machine>.<tailnet>.ts.net/` is left where it is. **Unpublish**
+(`tailscale serve --https=8770 off`) withdraws that port again and nothing
+else, and is offered whenever Tailscale reports it published, also after the
+dialog was reopened or the server stopped.
 
 Keeping the exposure in Tailscale rather than in the plugin is deliberate: this
 process never binds a routable address, never decides whose certificate to

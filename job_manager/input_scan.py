@@ -74,6 +74,11 @@ _BYTES_PER_UNIT = {
     "G": 1024**3,
     "TB": 1024**4,
     "T": 1024**4,
+    # Psi4 also takes the IEC spellings.
+    "KIB": 1024,
+    "MIB": 1024**2,
+    "GIB": 1024**3,
+    "TIB": 1024**4,
 }
 
 
@@ -186,21 +191,11 @@ def _qchem(text: str) -> Resources:
     return Resources(_int(memory.group(1)), 0, "Q-Chem")
 
 
-_GAMESS_MWORDS = re.compile(r"\bmwords\s*=\s*(\d+)", re.IGNORECASE)
-_GAMESS_MARK = re.compile(r"\$(system|contrl)\b", re.IGNORECASE)
-
-
-def _gamess(text: str) -> Resources:
-    words = _GAMESS_MWORDS.search(text)
-    if not words or not _GAMESS_MARK.search(text):
-        return Resources()
-    # MWORDS is per core, in millions of 8-byte words.
-    return Resources(_int(words.group(1)) * 8, 0, "GAMESS")
-
-
 #: Order matters only in that the more distinctive formats are tried first;
 #: each reader insists on a marker of its own format before claiming a file.
-_READERS = (_orca, _gaussian, _qchem, _gamess, _nwchem, _psi4)
+#: GAMESS is not read: its MWORDS is per compute process, and the process
+#: count is on the rungms command line rather than in the input.
+_READERS = (_orca, _gaussian, _qchem, _nwchem, _psi4)
 
 
 def scan_text(text: str) -> Resources:

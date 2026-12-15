@@ -24,7 +24,14 @@ import threading
 from typing import Optional
 
 from .. import known_hosts, remote_paths
-from .base import CommandResult, HostKeyChanged, HostKeyRejected, Transport, TransportError
+from .base import (
+    CommandResult,
+    HostKeyChanged,
+    HostKeyRejected,
+    Transport,
+    TransportError,
+    utf8_output,
+)
 
 try:
     import paramiko
@@ -202,7 +209,8 @@ class ParamikoTransport(Transport):
 
         # A Windows host is sent base64 PowerShell: see dialect.wrap_remote.
         wrapped = dialect.wrap_remote(
-            self.host, remote_paths.wrap_login(cmd, self.host.environment_commands())
+            self.host,
+            utf8_output(self.host, remote_paths.wrap_login(cmd, self.host.environment_commands())),
         )
         limit = int(timeout or self.host.command_timeout or 60)
         with self._lock:

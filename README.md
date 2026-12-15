@@ -31,7 +31,7 @@ overloading a workstation.
   or schedule a later start. Jobs continue with MoleditPy closed.
 - **Reuse inputs and settings.** Save command templates and resource presets,
   submit files already on the host, or relay a predecessor's outputs into a new
-  job. ORCA, Gaussian, Psi4, NWChem, Q-Chem and GAMESS inputs can supply their own
+  job. ORCA, Gaussian, Psi4, NWChem and Q-Chem inputs can supply their own
   core and memory requests.
 - **Monitor jobs and hosts.** Sort and filter jobs, browse remote files and logs,
   and view CPU, memory, load and every running job in each Host Monitor card.

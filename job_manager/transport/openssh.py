@@ -30,12 +30,29 @@ from .base import (
     Transport,
     TransportError,
     host_key_problem,
+    utf8_output,
 )
 
 #: ControlMaster multiplexing needs a unix socket; OpenSSH-for-Windows has none.
 SUPPORTS_MULTIPLEXING = os.name != "nt"
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+# %C is a fixed-length hash of user, host and port. The literal %r@%h:%p under
+# macOS's long per-user temp dir passed the 104-byte unix socket limit, and
+# every ssh and scp then failed with "ControlPath too long".
+_CONTROL_NAME = "cm-%C"
+_MAX_CONTROL_BASE = 40
+
+
+def _make_control_dir() -> str:
+    base = tempfile.gettempdir()
+    if len(base) > _MAX_CONTROL_BASE and os.path.isdir("/tmp"):
+        try:
+            return tempfile.mkdtemp(prefix="mpjssh_", dir="/tmp")
+        except OSError:
+            logging.debug("Job Manager: no control directory under /tmp", exc_info=True)
+    return tempfile.mkdtemp(prefix="mpjssh_")
 
 
 class OpenSSHTransport(Transport):
@@ -54,8 +71,8 @@ class OpenSSHTransport(Transport):
         if not SUPPORTS_MULTIPLEXING:
             return None
         if self._control_dir is None:
-            self._control_dir = tempfile.mkdtemp(prefix="moleditpy_ssh_")
-        return os.path.join(self._control_dir, "cm-%r@%h:%p")
+            self._control_dir = _make_control_dir()
+        return os.path.join(self._control_dir, _CONTROL_NAME)
 
     def _common_options(self) -> List[str]:
         host = self.host
@@ -78,6 +95,9 @@ class OpenSSHTransport(Transport):
         if host.key_path:
             opts += ["-i", host.key_path, "-o", "IdentitiesOnly=yes"]
         if host.jump_host:
+            if host.jump_host.strip().startswith("-"):
+                # Read as an option the same way as a destination: see _target.
+                raise TransportError(f"Not a valid jump host: {host.jump_host!r}")
             opts += ["-J", host.jump_host]
         for option in host.ssh_options or []:
             option = option.strip()
@@ -138,7 +158,7 @@ class OpenSSHTransport(Transport):
         stderr = proc.stderr or ""
         if proc.returncode == 255 or "Host key verification failed" in stderr:
             lowered = stderr.lower()
-            if "host key verification failed" in lowered or "known_hosts" in lowered:
+            if "host key verification failed" in lowered:
                 if host_key_problem(stderr) == HOST_KEY_PROBLEM_CHANGED:
                     raise HostKeyChanged(self.host.hostname, stderr.strip())
                 raise HostKeyRejected(self.host.hostname, stderr.strip())
@@ -155,7 +175,8 @@ class OpenSSHTransport(Transport):
 
         # A Windows host is sent base64 PowerShell: see dialect.wrap_remote.
         wrapped = dialect.wrap_remote(
-            self.host, remote_paths.wrap_login(cmd, self.host.environment_commands())
+            self.host,
+            utf8_output(self.host, remote_paths.wrap_login(cmd, self.host.environment_commands())),
         )
         limit = int(timeout or self.host.command_timeout or 60)
         return self._spawn(self._ssh_argv(wrapped), limit, "remote command")
@@ -233,7 +254,7 @@ class OpenSSHTransport(Transport):
         # so a second close (or a close of a transport that never ran anything)
         # made a temp dir and spawned an ssh only to tear both down again.
         if self._control_dir is not None:
-            control_path = os.path.join(self._control_dir, "cm-%r@%h:%p")
+            control_path = os.path.join(self._control_dir, _CONTROL_NAME)
             try:
                 subprocess.run(
                     [

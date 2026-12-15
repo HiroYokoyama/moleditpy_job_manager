@@ -131,11 +131,6 @@ class HostMonitorDialog(QDialog):
         self.sampler.sampled.connect(self._on_sampled)
         self.sampler.sample_failed.connect(self._on_sample_failed)
         self.sampler.ticking.connect(self._sync_cards)
-        # What the web view had sampled before this window opened is shown at
-        # once rather than after the next round.
-        for host_id, stats in list(self.sampler._latest.items()):
-            if host_id in self.cards and not stats.error:
-                self.cards[host_id].show_stats(stats)
         # The first holder gets a sample from acquire(); joining one already
         # running asks again now rather than leaving this window blank until
         # the next tick.
@@ -377,6 +372,7 @@ class HostMonitorDialog(QDialog):
         """Make one card per host, replacing whatever was there. Called again
         whenever the host list changes underneath the window."""
         self._card_signature = self._host_signature()
+        previous = dict(self.cards)
         for card in self.cards.values():
             self.grid.removeWidget(card)
             card.setParent(None)
@@ -387,8 +383,28 @@ class HostMonitorDialog(QDialog):
             card = HostCard(host)
             if not host.usage_sampled:
                 card.show_not_sampled()
+            else:
+                # What was sampled before this card existed -- by the web view,
+                # or for the card this one replaces -- is shown at once rather
+                # than after the next round.
+                sampler = getattr(self, "sampler", None)
+                stats = sampler.latest(host.id) if sampler is not None else None
+                if stats is not None and not stats.error:
+                    card.show_stats(stats)
+                old = previous.get(host.id)
+                if old is not None:
+                    for graph, before in (
+                        (card.graph_cpu, old.graph_cpu),
+                        (card.graph_memory, old.graph_memory),
+                        (card.graph_gpu, old.graph_gpu),
+                    ):
+                        graph.values.clear()
+                        graph.values.extend(before.values)
             card.restyle(self.palette(), dark=bool(self.action_dark.isChecked()))
             card.set_gpu_shown(bool(self.action_gpus.isChecked()))
+            # A rebuild happens whenever the host list changes; without this
+            # every card came back collapsed under a still-ticked Show History.
+            card.set_expanded(bool(self.action_history.isChecked()))
             self.cards[host.id] = card
         self._empty_label.setText(
             "No hosts selected. Use Choose Hosts..."

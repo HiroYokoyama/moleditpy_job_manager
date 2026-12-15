@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
+from .job_database import install_new_file
 from .job_server_client.files import contained, validate_path
 
 
@@ -127,9 +128,14 @@ def download_paths(client, paths, local_dir, overwrite=False):
                     if overwrite:
                         os.replace(verified, target)
                     else:
-                        os.link(verified, target)
+                        # Not a bare os.link: on FAT, exFAT or an SMB mount
+                        # it raised and abandoned every remaining file.
+                        install_new_file(verified, target)
                 except FileExistsError:
                     skipped.append((remote, f"{target} already exists"))
+                    continue
+                except OSError as exc:
+                    skipped.append((remote, f"could not write {target}: {exc}"))
                     continue
             downloaded.append(str(target))
     return downloaded, skipped
