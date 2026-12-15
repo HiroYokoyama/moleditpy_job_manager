@@ -88,6 +88,18 @@ class TestScriptShape(unittest.TestCase):
         # 5.1, and a BOM in front of the exit code makes it unparseable.
         self.assertIn("-Encoding ascii", self.script())
 
+    def test_the_sentinel_is_named_literally(self):
+        # -Path reads [ ] as a wildcard: in a directory such as C:\work[1]
+        # the old sentinel was not removed and the new one was not written.
+        script = self.scheduler.build_script(
+            "job", make_preset("cmd /c exit 0"), "in.inp", "job.log", remote_dir=r"C:\work[1]"
+        )
+        lines = [line for line in script.splitlines() if SENTINEL_NAME in line]
+        writes = [line for line in lines if "Set-Content" in line or "Remove-Item" in line]
+        self.assertEqual(len(writes), 2)
+        for line in writes:
+            self.assertIn("-LiteralPath", line)
+
     def test_the_job_directory_is_baked_in(self):
         self.assertIn(r"Set-Location -LiteralPath 'C:\jobs\opt'", self.script())
         self.assertNotIn("PSScriptRoot", self.script())

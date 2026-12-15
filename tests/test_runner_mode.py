@@ -501,8 +501,8 @@ class TestThePidFileIsNeverSeenHalfWritten(unittest.TestCase):
         from job_manager import remote_runner_ps
 
         script = remote_runner_ps.build_runner_script("C:\\r")
-        self.assertNotIn("Set-Content -Path ('pids\\", script)
-        self.assertIn("Set-Content -Path ('tmp\\' + $entry + '.pid')", script)
+        self.assertNotIn("Set-Content -LiteralPath ('pids\\", script)
+        self.assertIn("Set-Content -LiteralPath ('tmp\\' + $entry + '.pid')", script)
         self.assertIn(
             "Move-Item -LiteralPath ('tmp\\' + $entry + '.pid') -Destination ('pids\\' + $entry)",
             script,

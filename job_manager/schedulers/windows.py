@@ -140,7 +140,9 @@ class WindowsScheduler(Scheduler):
             # how a sentinel once ended up somewhere nobody read it.
             lines.append(f"Set-Location -LiteralPath {ps_quote(remote_dir)}")
         lines.append("if (-not $?) { exit 1 }")
-        lines.append(f"Remove-Item -Force -ErrorAction SilentlyContinue {ps_quote(sentinel_path)}")
+        lines.append(
+            f"Remove-Item -LiteralPath {ps_quote(sentinel_path)} -Force -ErrorAction SilentlyContinue"
+        )
         lines += self._start_time_block(start_after)
         lines += self._predecessor_wait_block(run_after)
         lines += [
@@ -196,7 +198,7 @@ class WindowsScheduler(Scheduler):
             # writes, and a poll landing in that window reads an empty file --
             # indistinguishable from a missing one, so a finished job would be
             # reported LOST. Move-Item -Force replaces in one step.
-            f"    Set-Content -Path {ps_quote(sentinel_path + '.tmp')} "
+            f"    Set-Content -LiteralPath {ps_quote(sentinel_path + '.tmp')} "
             "-Value $__moleditpy_rc -Encoding ascii",
             f"    Move-Item -LiteralPath {ps_quote(sentinel_path + '.tmp')} "
             f"-Destination {ps_quote(sentinel_path)} -Force",

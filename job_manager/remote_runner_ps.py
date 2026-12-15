@@ -179,7 +179,7 @@ def build_job_script(
         "-WindowStyle Hidden -Wait -PassThru",
         "$__moleditpy_rc = $__moleditpy_p.ExitCode",
         "if ($null -eq $__moleditpy_rc) { $__moleditpy_rc = 0 }",
-        f"Set-Content -Path {ps_quote(status_path)} -Value $__moleditpy_rc -Encoding ascii",
+        f"Set-Content -LiteralPath {ps_quote(status_path)} -Value $__moleditpy_rc -Encoding ascii",
         "exit $__moleditpy_rc",
         "",
     ]
@@ -317,7 +317,7 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "function Block-Entry($entry) {",
             "    Move-Item -LiteralPath ('queue\\' + $entry) -Destination ('done\\' + $entry) "
             "-ErrorAction SilentlyContinue",
-            f"    Set-Content -Path ('status\\' + $entry) -Value {ps_quote(STATUS_BLOCKED)} "
+            f"    Set-Content -LiteralPath ('status\\' + $entry) -Value {ps_quote(STATUS_BLOCKED)} "
             "-Encoding ascii",
             "}",
             "",
@@ -394,7 +394,7 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "    $savedDevices = $env:CUDA_VISIBLE_DEVICES",
             "    if ($devs) {",
             f"        [IO.Directory]::CreateDirectory((Join-Path $__moleditpy_dir {ps_quote(GPU_DIR)})) | Out-Null",
-            f"        Set-Content -Path ({ps_quote(GPU_DIR + chr(92))} + $entry) -Value $devs -Encoding ascii",
+            f"        Set-Content -LiteralPath ({ps_quote(GPU_DIR + chr(92))} + $entry) -Value $devs -Encoding ascii",
             "        $env:CUDA_VISIBLE_DEVICES = $devs",
             "    }",
             "    try {",
@@ -405,7 +405,7 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             # Written then moved, as in the bash runner: Set-Content creates
             # the file before it writes the id, and a cancel reading it then
             # found nothing to kill and reported success.
-            "    Set-Content -Path ('tmp\\' + $entry + '.pid') -Value $proc.Id -Encoding ascii",
+            "    Set-Content -LiteralPath ('tmp\\' + $entry + '.pid') -Value $proc.Id -Encoding ascii",
             "    Move-Item -LiteralPath ('tmp\\' + $entry + '.pid') "
             "-Destination ('pids\\' + $entry) -Force",
             "}",
@@ -499,8 +499,8 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "        # us to it -- in which case that one will dispatch it.",
             "        try { New-Item -ItemType Directory -Path 'lock' -ErrorAction Stop "
             "| Out-Null } catch { exit 0 }",
-            "        Set-Content -Path 'lock\\pid' -Value $PID -Encoding ascii",
-            "        Set-Content -Path 'lock\\features' -Value holds1 -Encoding ascii",
+            "        Set-Content -LiteralPath 'lock\\pid' -Value $PID -Encoding ascii",
+            "        Set-Content -LiteralPath 'lock\\features' -Value holds1 -Encoding ascii",
             "        continue",
             "    }",
             f"    Start-Sleep -Seconds {poll:g}",
@@ -543,7 +543,7 @@ def claim_sequence_command(directory: str) -> str:
         "$m = ($f.Name -split '_')[1]; "
         r"if ($m -match '^\d+$' -and [int]$m -gt $n) { $n = [int]$m } } }; "
         "$n = $n + 1; "
-        f"Set-Content -Path {temp} -Value $n -Encoding ascii; "
+        f"Set-Content -LiteralPath {temp} -Value $n -Encoding ascii; "
         f"Move-Item -LiteralPath {temp} -Destination {counter} -Force; "
         "$n"
     )
@@ -584,7 +584,7 @@ def setup_command(
 def store_version_command(directory: str, version: str) -> str:
     """Record which runner script is on the host, after uploading it."""
     path = ps_quote(_join(directory, VERSION_NAME))
-    return f"Set-Content -Path {path} -Value {ps_quote(version)} -Encoding ascii"
+    return f"Set-Content -LiteralPath {path} -Value {ps_quote(version)} -Encoding ascii"
 
 
 def list_command(directory: str) -> str:
@@ -659,8 +659,8 @@ def ensure_runner_command(directory: str, script_name: str) -> str:
         # drained: a submission behind an hour-long job waited the hour. The
         # runner writes its own log instead (Start-Transcript).
         f"-WorkingDirectory {quoted} -WindowStyle Hidden -PassThru; "
-        "Set-Content -Path 'lock\\pid' -Value $proc.Id -Encoding ascii; "
-        "Set-Content -Path 'lock\\features' -Value holds1 -Encoding ascii; "
+        "Set-Content -LiteralPath 'lock\\pid' -Value $proc.Id -Encoding ascii; "
+        "Set-Content -LiteralPath 'lock\\features' -Value holds1 -Encoding ascii; "
         "'started'"
     )
 
@@ -749,14 +749,14 @@ def force_command(directory: str, entry: str) -> str:
         "if ($w -gt 0) { $t = Get-TotalGpus; if ($w -gt $t) { $w = $t }; "
         "if ($w -gt 0) { $d = Select-Gpus $w $t 1 } }; "
         f"if ($d) {{ New-Item -ItemType Directory -Force -Path {ps_quote(GPU_DIR)} | Out-Null; "
-        f"Set-Content -Path {ps_quote(_join(GPU_DIR, entry))} -Value $d -Encoding ascii; "
+        f"Set-Content -LiteralPath {ps_quote(_join(GPU_DIR, entry))} -Value $d -Encoding ascii; "
         "$env:CUDA_VISIBLE_DEVICES = $d }; "
         f"$__moleditpy_shell = {_PS_SHELL}; "
         f"$proc = Start-Process -FilePath $__moleditpy_shell -ArgumentList {_PS_ARGS},"
         f"{ps_quote(_join(directory, running))} "
         # Not redirected, for the reason given in ensure_runner_command.
         f"-WorkingDirectory {quoted} -WindowStyle Hidden -PassThru; "
-        f"Set-Content -Path {temp} -Value $proc.Id -Encoding ascii; "
+        f"Set-Content -LiteralPath {temp} -Value $proc.Id -Encoding ascii; "
         f"Move-Item -LiteralPath {temp} -Destination {pid_file} -Force; "
         f"'{FORCED}'"
     )
@@ -847,7 +847,7 @@ def set_priority_command(directory: str, entry: str, priority: int) -> str:
 def set_slots_command(directory: str, slots: int) -> str:
     """Change the job limit under a running runner; it re-reads it each pass."""
     path = ps_quote(_join(directory, SLOTS_NAME))
-    return f"Set-Content -Path {path} -Value {max(1, int(slots))} -Encoding ascii"
+    return f"Set-Content -LiteralPath {path} -Value {max(1, int(slots))} -Encoding ascii"
 
 
 #: Physical cores, falling back to logical processors. ProcessorCount counts
@@ -881,7 +881,7 @@ def set_memory_command(directory: str, memory_mb: int) -> str:
     value = max(0, int(memory_mb or 0))
     if not value:
         return f"Remove-Item -LiteralPath {path} -Force -ErrorAction SilentlyContinue"
-    return f"Set-Content -Path {path} -Value {value} -Encoding ascii"
+    return f"Set-Content -LiteralPath {path} -Value {value} -Encoding ascii"
 
 
 def set_gpus_command(directory: str, gpus: Optional[int]) -> str:
@@ -889,7 +889,7 @@ def set_gpus_command(directory: str, gpus: Optional[int]) -> str:
     path = ps_quote(_join(directory, GPUS_NAME))
     if gpus is None:
         return f"Remove-Item -LiteralPath {path} -Force -ErrorAction SilentlyContinue"
-    return f"Set-Content -Path {path} -Value {max(0, int(gpus))} -Encoding ascii"
+    return f"Set-Content -LiteralPath {path} -Value {max(0, int(gpus))} -Encoding ascii"
 
 
 def set_cores_command(directory: str, cores: int) -> str:
@@ -898,7 +898,7 @@ def set_cores_command(directory: str, cores: int) -> str:
     value = max(0, int(cores))
     if not value:
         return f"Remove-Item -LiteralPath {path} -Force -ErrorAction SilentlyContinue"
-    return f"Set-Content -Path {path} -Value {value} -Encoding ascii"
+    return f"Set-Content -LiteralPath {path} -Value {value} -Encoding ascii"
 
 
 def pause_command(directory: str, paused: bool) -> str:
