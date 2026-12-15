@@ -45,6 +45,20 @@ def install_new_file(source, target):
         os.link(source, target)
 
 
+def _sqlite_uri(path) -> str:
+    """A ``file:`` URI SQLite accepts for ``path``, a network share included.
+
+    ``as_uri()`` puts a UNC server in the authority (``file://server/share``),
+    which SQLite refuses with "invalid uri authority", so a list on a share
+    could be neither opened nor saved. An empty authority and the UNC path
+    after it (``file:////server/share``) is what SQLite reads as one.
+    """
+    uri = path.as_uri()
+    if uri.startswith("file://") and not uri.startswith("file:///"):
+        uri = "file:////" + uri[len("file://") :]
+    return uri
+
+
 @contextmanager
 def connection(path: str, *, write=False, exclusive=False):
     """Reading never creates a file; all writers serialize before reading rows.
@@ -66,7 +80,7 @@ def connection(path: str, *, write=False, exclusive=False):
             created = True
         opened = Path(temporary) if temporary else target
         db = sqlite3.connect(
-            opened.as_uri() + ("?mode=rw" if write else "?mode=ro"),
+            _sqlite_uri(opened) + ("?mode=rw" if write else "?mode=ro"),
             uri=True,
             timeout=WRITE_TIMEOUT if write else READ_TIMEOUT,
             isolation_level=None,
