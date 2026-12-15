@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -35,14 +36,33 @@ def is_database(path: str) -> bool:
     return str(path).lower().endswith(EXTENSION)
 
 
+#: What os.link raises where the file system has no hard links: FAT and exFAT
+#: (EPERM), and SMB/CIFS and some other network mounts.
+_NO_HARD_LINKS = frozenset(
+    {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EMLINK}
+)
+
+
 def install_new_file(source, target):
     """Atomically install a complete file without replacing an existing name."""
     if os.name == "nt":
         # Windows rename refuses an existing target, and also works on FAT/
         # removable drives where hard links are unavailable.
         os.rename(source, target)
-    else:
+        return
+    try:
         os.link(source, target)
+    except OSError as error:
+        if isinstance(error, FileExistsError) or error.errno not in _NO_HARD_LINKS:
+            raise
+        # Claim the name first, so a file someone else created is still never
+        # replaced, then move the finished file over the empty claim.
+        os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        try:
+            os.replace(source, target)
+        except OSError:
+            os.unlink(target)
+            raise
 
 
 def _sqlite_uri(path) -> str:
