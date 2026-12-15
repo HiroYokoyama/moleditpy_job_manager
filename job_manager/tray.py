@@ -177,6 +177,9 @@ class TrayController(QObject):
         menu = self.menu
         if menu is None:
             return
+        # clear() drops a submenu's action but leaves the QMenu as a child.
+        for old in menu.findChildren(QMenu):
+            old.deleteLater()
         menu.clear()
         counts = self.presence.counts() if self.presence is not None else {}
         header = menu.addAction(summary_text(counts, ", ") or "No active jobs")
