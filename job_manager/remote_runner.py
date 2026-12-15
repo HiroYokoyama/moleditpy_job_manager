@@ -279,6 +279,15 @@ def next_sequence(existing: Sequence[str]) -> int:
 #: every other running job, and on a local host the application.
 SETSID_PREFIX = "$(command -v setsid 2>/dev/null)"
 
+#: This machine's name, as the lock records it. A home directory shared over
+#: NFS by several login nodes has one queue and several process tables.
+HOST_NAME_SH = "$(hostname 2>/dev/null || uname -n 2>/dev/null)"
+#: Minutes a lock with no pid yet is taken to be a helper still starting.
+LOCK_START_GRACE_MINUTES = 1
+#: Minutes without a heartbeat after which a lock taken on another machine,
+#: whose pid cannot be checked from here, is taken to be dead.
+LOCK_HEARTBEAT_MINUTES = 10
+
 
 def kill_job_command(pid: str) -> str:
     """Kill one job's process tree, and nothing else.
@@ -398,6 +407,7 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
 # most `slots` at a time, and exits as soon as there is nothing left to run.
 cd {quoted} || exit 1
 SETSID={SETSID_PREFIX}
+HOST={HOST_NAME_SH}
 
 # A glob, not `ls | wc | tr`: three processes per call, several calls a pass,
 # and a fork costs tens of milliseconds under Git Bash. An empty directory
@@ -643,6 +653,9 @@ dispatch() {{
 }}
 
 while :; do
+  # The heartbeat another login node judges this lock by; see
+  # ensure_runner_command.
+  {{ echo $$ > lock/beat; }} 2>/dev/null
   reap
   dispatch
   if [ "$(count running)" -eq 0 ] && [ "$(count queue)" -eq 0 ]; then
@@ -656,6 +669,7 @@ while :; do
     # Something arrived. Take the lock back -- unless a new runner beat us to
     # it, in which case that one will dispatch the job and this one is done.
     mkdir lock 2>/dev/null || exit 0
+    echo "$HOST" > lock/host
     echo $$ > lock/pid
     echo holds1 > lock/features
     continue
@@ -824,9 +838,17 @@ def ensure_runner_command(directory: str, script_name: str) -> str:
 
     A lock whose pid is dead is reclaimed -- a runner killed with SIGKILL, or a
     rebooted machine, would otherwise lock the host out of its own queue for
-    ever. The pid is written by the shell that started the runner, so the lock
-    is never briefly present without one.
+    ever. Two cases cannot be judged by the pid, and are judged by age instead.
+    Between ``mkdir lock`` and the pid being written a helper is still being
+    started, and a second ensure that took the empty lock for a dead one
+    started a second helper, each spending the whole core and memory budget.
+    And a lock taken on another login node sharing this directory names a pid
+    in that node's process table: it is reclaimed only once the helper's
+    heartbeat has stopped, rather than at once by every other node -- whose
+    second helper then also retired the first one's running jobs as ended.
     """
+    grace = LOCK_START_GRACE_MINUTES
+    beat = LOCK_HEARTBEAT_MINUTES
     return (
         f"cd {quote(directory)} 2>/dev/null || exit 1; "
         # The script has to be there. nohup reports success for a file that
@@ -834,12 +856,16 @@ def ensure_runner_command(directory: str, script_name: str) -> str:
         # the runner log -- so "started" would be a lie and the queue would
         # simply never move.
         f'if [ ! -f "{script_name}" ]; then echo missing; exit 1; fi; '
+        f"h={HOST_NAME_SH}; "
         # Reclaim a lock left behind by a runner that is no longer alive.
-        "if [ -d lock ]; then p=$(cat lock/pid 2>/dev/null); "
-        'if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then rm -rf lock; fi; fi; '
+        "if [ -d lock ]; then p=$(cat lock/pid 2>/dev/null); o=$(cat lock/host 2>/dev/null); "
+        'if [ -n "$o" ] && [ "$o" != "$h" ]; then '
+        f'[ -n "$(find lock -mmin -{beat} 2>/dev/null | head -n 1)" ] || rm -rf lock; '
+        'elif [ -n "$p" ]; then kill -0 "$p" 2>/dev/null || rm -rf lock; '
+        f'elif [ -z "$(find lock -mmin -{grace} 2>/dev/null | head -n 1)" ]; then rm -rf lock; fi; fi; '
         # mkdir is the lock: atomic, and unlike flock it behaves on NFS, which
         # is where a cluster's home directory usually lives.
-        "if mkdir lock 2>/dev/null; then "
+        'if mkdir lock 2>/dev/null; then echo "$h" > lock/host; '
         f'{{ {SETSID_PREFIX} nohup bash "{script_name}" '
         f'> "{RUNNER_LOG_NAME}" 2>&1 < /dev/null & }} '
         "&& echo $! > lock/pid && echo holds1 > lock/features && echo started; "

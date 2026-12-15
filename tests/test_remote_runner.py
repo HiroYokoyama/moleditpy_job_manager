@@ -31,6 +31,7 @@ from job_manager.remote_runner import (
     build_job_script,
     build_runner_script,
     cancel_command,
+    ensure_runner_command,
     entry_name,
     is_paused_command,
     next_sequence,
@@ -470,6 +471,77 @@ class TestReleasingADependent(RunnerHarness):
 
         self.assertEqual(self.output(release_command(self.dir, entry)), "")
         self.assertFalse(os.path.exists(os.path.join(self.dir, "after_any", entry)))
+
+
+@needs_bash
+class TestTheLock(RunnerHarness):
+    """What the plugin's ensure step makes of a lock it finds."""
+
+    def ensure(self) -> str:
+        command = ensure_runner_command(self.dir, RUNNER_SCRIPT_NAME)
+        command = command.replace(self.tmp, bash_path(self.tmp))
+        result = subprocess.run([BASH, "-lc", command], capture_output=True, text=True, timeout=30)
+        if "started" in result.stdout:
+            lock = os.path.join(self.dir, "lock")
+            self.addCleanup(self._wait_for_exit, lock)
+        return result.stdout.strip()
+
+    @staticmethod
+    def _wait_for_exit(lock):
+        # The queue is empty, so the helper started leaves at once.
+        deadline = time.time() + 30
+        while os.path.isdir(lock) and time.time() < deadline:
+            time.sleep(0.05)
+
+    def lock(self, **files) -> str:
+        lock = os.path.join(self.dir, "lock")
+        os.makedirs(lock, exist_ok=True)
+        for name, text in files.items():
+            with open(os.path.join(lock, name), "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text + "\n")
+        return lock
+
+    def age(self, lock: str, minutes: float) -> None:
+        then = time.time() - minutes * 60
+        for name in os.listdir(lock) + [""]:
+            os.utime(os.path.join(lock, name), (then, then))
+
+    def test_a_lock_still_waiting_for_its_pid_is_left_alone(self):
+        # The moment between mkdir and the pid being written: a second ensure
+        # here took the lock for a dead one and started a second helper.
+        self.lock()
+
+        self.assertEqual(self.ensure(), "running")
+
+    def test_a_lock_that_never_got_a_pid_is_reclaimed_in_the_end(self):
+        self.age(self.lock(), 5)
+
+        self.assertEqual(self.ensure(), "started")
+
+    def test_a_dead_pid_on_this_machine_is_reclaimed(self):
+        self.lock(pid="999999999")
+
+        self.assertEqual(self.ensure(), "started")
+
+    def test_a_helper_on_another_login_node_is_not_judged_by_this_process_table(self):
+        self.lock(pid="999999999", host="othernode", beat="999999999")
+
+        self.assertEqual(self.ensure(), "running")
+
+    def test_a_helper_on_another_node_that_stopped_beating_is_reclaimed(self):
+        self.age(self.lock(pid="999999999", host="othernode", beat="999999999"), 30)
+
+        self.assertEqual(self.ensure(), "started")
+
+    def test_the_lock_names_this_machine(self):
+        self.enqueue("aaa", f"sleep {BUSY}")
+        self.assertEqual(self.ensure(), "started")
+        name = subprocess.run(
+            [BASH, "-c", "hostname 2>/dev/null || uname -n"], capture_output=True, text=True
+        ).stdout.strip()
+
+        with open(os.path.join(self.dir, "lock", "host"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read().strip(), name)
 
 
 @needs_bash

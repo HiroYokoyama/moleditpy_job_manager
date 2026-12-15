@@ -52,6 +52,7 @@ from .remote_runner import (
     GPU_DIR,
     GPUS_NAME,
     GPUS_TAG,
+    LOCK_START_GRACE_MINUTES,
     require_entry,
 )
 from .schedulers.windows import ps_quote
@@ -631,12 +632,17 @@ def ensure_runner_command(directory: str, script_name: str) -> str:
         # would simply never move.
         f"if (-not (Test-Path -LiteralPath {ps_quote(script_name)})) "
         "{ 'missing'; exit 1 }; "
-        # Reclaim a lock left behind by a runner that is no longer alive.
+        # Reclaim a lock left behind by a runner that is no longer alive. One
+        # with no pid yet is a runner still being started, as in the bash
+        # flavour, until it has been so for longer than starting one takes.
         "if (Test-Path -LiteralPath 'lock') { "
         "$p = Get-Content -LiteralPath 'lock\\pid' -ErrorAction SilentlyContinue | "
         "Select-Object -First 1; "
-        "if (-not ($p -match '^\\d+$') -or "
-        "-not (Get-Process -Id ([int]$p) -ErrorAction SilentlyContinue)) { "
+        "if ($p -match '^\\d+$') { $stale = -not (Get-Process -Id ([int]$p) "
+        "-ErrorAction SilentlyContinue) } else { $stale = ((Get-Date) - "
+        "(Get-Item -LiteralPath 'lock' -Force).LastWriteTime).TotalMinutes -gt "
+        f"{LOCK_START_GRACE_MINUTES} }}; "
+        "if ($stale) { "
         "Remove-Item -LiteralPath 'lock' -Recurse -Force -ErrorAction SilentlyContinue } }; "
         "try { New-Item -ItemType Directory -Path 'lock' -ErrorAction Stop | Out-Null } "
         "catch { 'running'; exit 0 }; "
