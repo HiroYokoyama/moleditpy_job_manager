@@ -29,6 +29,19 @@ from .base import CommandResult, Transport, TransportError
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
+
+def _wsl_env() -> dict:
+    """The environment for wsl.exe: WSL_UTF8 makes its own messages UTF-8."""
+    return dict(os.environ, WSL_UTF8="1")
+
+
+def _decode_listing(raw: bytes) -> str:
+    """``wsl -l`` output: UTF-16 from a WSL that ignores WSL_UTF8, else UTF-8."""
+    if b"\x00" in raw:
+        return raw.decode("utf-16-le", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
 INSTALL_HINT = (
     "WSL was not found. It is a Windows feature: run 'wsl --install' in a "
     "terminal, or choose a different backend."
@@ -95,9 +108,8 @@ def wsl_available() -> bool:
 def list_distributions() -> List[str]:
     """The installed distributions, best-effort and never raising.
 
-    ``wsl -l -q`` answers in UTF-16, which is why the output is decoded here
-    rather than left to the default encoding -- read as UTF-8 every name comes
-    back with a NUL between each letter.
+    ``wsl -l -q`` answers in UTF-16 unless WSL_UTF8 is honoured, which is why
+    the output is decoded here rather than left to the default encoding.
     """
     exe = find_wsl()
     if not exe:
@@ -107,21 +119,14 @@ def list_distributions() -> List[str]:
             [exe, "-l", "-q"],
             capture_output=True,
             timeout=15,
+            env=_wsl_env(),
             creationflags=_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return []
-    raw = proc.stdout or b""
-    for encoding in ("utf-16-le", "utf-8"):
-        try:
-            text = raw.decode(encoding)
-        except (UnicodeDecodeError, LookupError):
-            continue
-        names = [line.strip().strip("\x00") for line in text.splitlines()]
-        found = [name for name in names if name]
-        if found:
-            return found
-    return []
+    text = _decode_listing(proc.stdout or b"").lstrip("\ufeff")
+    names = [line.strip().strip("\x00") for line in text.splitlines()]
+    return [name for name in names if name]
 
 
 class WSLTransport(Transport):
@@ -178,6 +183,7 @@ class WSLTransport(Transport):
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout,
+                env=_wsl_env(),
                 creationflags=_NO_WINDOW,
             )
         except FileNotFoundError as exc:
@@ -185,7 +191,8 @@ class WSLTransport(Transport):
         except subprocess.TimeoutExpired as exc:
             raise TransportError(f"{what} timed out after {timeout}s") from exc
         stderr = proc.stderr or ""
-        lowered = stderr.lower()
+        # A WSL too old for WSL_UTF8 still writes its own messages in UTF-16.
+        lowered = stderr.replace("\x00", "").lower()
         if "no installed distributions" in lowered or "wsl.exe -l" in lowered:
             raise TransportError(NO_DISTRO_HINT)
         if (
