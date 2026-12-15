@@ -347,10 +347,6 @@ class TestTheDefaultHostUsesTheHelper(unittest.TestCase):
         self.assertEqual(requested_cores(SubmitPreset()), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestDetectingWhatTheHostHas(unittest.TestCase):
     """The Detect button, and the runner's own fallback, must count cores."""
 
@@ -420,3 +416,7 @@ class TestDetectingWhatTheHostHas(unittest.TestCase):
             remote_runner.parse_probe(from_runner.stdout)[0],
             remote_runner.parse_probe(from_probe.stdout)[0],
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

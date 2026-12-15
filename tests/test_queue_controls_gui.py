@@ -299,10 +299,6 @@ class TestSelectionRaces(QueueControlTestCase):
         self.assertNotEqual(dialog.lbl_queue.text(), "The queue is held.")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheWizardReadsTheInput(DialogTestCase):
     """Filling Memory and CPUs from the file the user just added."""
 
@@ -721,3 +717,7 @@ class TestQueueFieldsFollowTheScheduler(DialogTestCase):
         self.store.add_host(make_host(id="local", name="workstation", scheduler=SCHEDULER_SHELL))
         dialog = self.dialog()
         self.assertIn("no queue to read it", dialog.txt_walltime.toolTip())
+
+
+if __name__ == "__main__":
+    unittest.main()

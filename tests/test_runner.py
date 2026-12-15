@@ -611,10 +611,6 @@ class TestAnInputIsNeverOverwritten(unittest.TestCase):
         self.assertEqual(sorted(os.path.basename(p) for p in downloaded), ["mol.out", "mol.xyz"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAnExactNameMatchesItself(unittest.TestCase):
     """Names picked in the download chooser are passed as patterns, escaped."""
 
@@ -634,3 +630,7 @@ class TestTokensMatchNonAscii(unittest.TestCase):
 
         self.assertFalse(tokens_match("é", "secret"))
         self.assertTrue(tokens_match("secret", "secret"))
+
+
+if __name__ == "__main__":
+    unittest.main()

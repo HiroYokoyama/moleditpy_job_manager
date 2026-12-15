@@ -270,10 +270,6 @@ def _local_links(text):
             yield target
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheRunnerDocument(unittest.TestCase):
     """RUNNER.md restates the layout and the loop; both are code."""
 
@@ -355,3 +351,7 @@ class TestTheRunnerDocument(unittest.TestCase):
         self.assertIn("never deleted", self.text)
         for path in ("docs/WORKFLOW.md",):
             self.assertIn("never deletes anything on a host", read(ROOT / path))
+
+
+if __name__ == "__main__":
+    unittest.main()

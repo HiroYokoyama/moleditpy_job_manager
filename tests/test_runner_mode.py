@@ -401,10 +401,6 @@ class TestCancelling(RunnerModeTestCase):
         self.assertIn("kill", command)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestThePowerShellControlCommands(unittest.TestCase):
     """The queue controls, which have no bash-flavour test to lean on.
 
@@ -505,3 +501,7 @@ class TestThePidFileIsNeverSeenHalfWritten(unittest.TestCase):
             "Move-Item -LiteralPath ('tmp\\' + $entry + '.pid') -Destination ('pids\\' + $entry)",
             script,
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -608,10 +608,6 @@ class TestClearingArchivesFirst(ExportAndArchiveTestCase):
         self.assertIn("p1", reloaded.presets)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestJobsInterruptedMidTransfer(StoreTestCase):
     """UPLOADING and DOWNLOADING belong to a worker thread that died with the
     process, and neither state is active or terminal -- so a job left in one
@@ -649,3 +645,7 @@ class TestJobsInterruptedMidTransfer(StoreTestCase):
         )
         self.store.use_jobs_file(other)
         self.assertEqual(self.store.jobs["k"].state, "LOST")
+
+
+if __name__ == "__main__":
+    unittest.main()

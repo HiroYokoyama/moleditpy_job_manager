@@ -241,10 +241,6 @@ class TestMalformedRequests(ServerTestCase):
         self.assertEqual(self.call("GET", "/ping")[0], 200)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestARefusalStillReachesTheClient(ServerTestCase):
     """A refusal decided before the body is read has to drain it first.
 
@@ -283,3 +279,7 @@ class TestARefusalStillReachesTheClient(ServerTestCase):
             "POST", "/jobs", body=self.submit_body(), headers={"Origin": "https://evil.example"}
         )
         self.assertEqual(status, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

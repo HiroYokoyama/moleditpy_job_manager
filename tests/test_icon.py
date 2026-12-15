@@ -104,10 +104,6 @@ class TestEveryIndependentWindowGetsIt(IconTestCase):
         self.assertFalse(dialog.windowIcon().isNull())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestThePngFallbacksMatchTheSvg(IconTestCase):
     """Safari renders no SVG favicon, so the drawing ships twice -- and two
     copies of anything drift. Regenerate with `python -m tests.regenerate_icons`.
@@ -203,3 +199,7 @@ class TestTheRepositoryIcon(IconTestCase):
         ):
             for x, y in zip(a, b):
                 self.assertLess(abs(x - y), 12, "img/icon.png no longer matches the SVG")
+
+
+if __name__ == "__main__":
+    unittest.main()

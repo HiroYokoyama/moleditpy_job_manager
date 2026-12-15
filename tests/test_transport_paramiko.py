@@ -647,10 +647,6 @@ class TestAJumpHostIsRefused(unittest.TestCase):
         self._connect(make_host(), {})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestParamikoIsNotChatty(unittest.TestCase):
     """It announced every connection and login at INFO, into the app's log."""
 
@@ -763,3 +759,7 @@ class TestFailuresAlongTheWay(ParamikoTestCase):
         store = _FakeHostKeys()
         self.assertEqual(paramiko_backend.load_known_hosts(store, path), 0)
         self.assertEqual(store.entries, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

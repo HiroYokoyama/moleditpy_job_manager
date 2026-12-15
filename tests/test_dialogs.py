@@ -1955,10 +1955,6 @@ class TestCommandTemplateDropdown(DialogTestCase):
         self.assertEqual(self.dialog.txt_command.text(), "")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestJobDetails(DialogTestCase):
     """The record, and the four settings that still decide what happens next."""
 
@@ -2438,3 +2434,7 @@ class TestClosingADirtyHostProfileAsksOnce(DialogTestCase):
         self.dialog._save_current()
         self.assertEqual(self.answer(QMessageBox.StandardButton.Discard), 0)
         self.assertFalse(self.dialog.isVisible())
+
+
+if __name__ == "__main__":
+    unittest.main()

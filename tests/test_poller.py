@@ -459,10 +459,6 @@ class TestTheTransportIsAlwaysClosed(unittest.TestCase):
         self.assertEqual(survivors, [], f"{len(survivors)} ssh control dirs leaked")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestWhatReachesDiskAndWhatReachesTheWorker(PollerTestCase):
     """The store is saved before a state change is announced, and the worker
     never gets its hands on the store's own records."""
@@ -529,3 +525,7 @@ class TestWhatReachesDiskAndWhatReachesTheWorker(PollerTestCase):
             self.host.id, {}, {}, {"j1": "Queued behind a job that did not succeed."}
         )
         self.assertIn("did not succeed", self.store.jobs["j1"].last_error)
+
+
+if __name__ == "__main__":
+    unittest.main()

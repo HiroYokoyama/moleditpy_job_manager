@@ -277,10 +277,6 @@ class TestSubmissionSkipsWhatTheHostHas(unittest.TestCase):
         self.assertTrue(self.uploaded_runner(transport))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestNothingIsOverwrittenOrRemoved(unittest.TestCase):
     """Generated scripts are a record, and one of them is being executed."""
 
@@ -543,3 +539,7 @@ class TestResubmittingKeepsTheOldRun(unittest.TestCase):
         for command in transport.commands:
             self.assertNotIn(job.remote_dir, command)
             self.assertNotIn("rm -rf", command)
+
+
+if __name__ == "__main__":
+    unittest.main()

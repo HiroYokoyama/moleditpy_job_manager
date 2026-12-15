@@ -613,10 +613,6 @@ class TestElapsedTicks(DialogTestCase):
         self.assertEqual(self.dialog._ticker.interval(), 1000)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheRowMenu(DialogTestCase):
     """Right click offers the same actions as the buttons, disabled alike."""
 
@@ -1637,3 +1633,7 @@ class TestLongErrorDoesNotStretchCard(HostMonitorTestCase):
         # Rendering with a narrow width exercises paintEvent elision without crashing.
         card.resize(260, card.sizeHint().height())
         card.grab()
+
+
+if __name__ == "__main__":
+    unittest.main()

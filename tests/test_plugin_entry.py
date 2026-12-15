@@ -358,10 +358,6 @@ class TestSubmitFilePublicAPI(PluginEntryTestCase):
             self.assertFalse(job_manager.submit_file("/tmp/mol.inp"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheDropHandler(PluginEntryTestCase):
     """A job list dropped on the main window opens in the monitor."""
 
@@ -400,3 +396,7 @@ class TestTheDropHandler(PluginEntryTestCase):
         # offering it to anything else.
         with patch.object(job_manager, "open_job_file", side_effect=RuntimeError("bad file")):
             self.assertFalse(job_manager.handle_dropped_file("/tmp/broken.pmejbs"))
+
+
+if __name__ == "__main__":
+    unittest.main()

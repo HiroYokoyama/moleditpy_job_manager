@@ -472,10 +472,6 @@ class TestHousekeeping(ServiceTestCase):
         self.service.shutdown()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestJobServerRouting(ServiceTestCase):
     """A Job Server host reads through its backend, never an SSH transport."""
 
@@ -516,3 +512,7 @@ class TestJobServerRouting(ServiceTestCase):
         self.service.tail_file(self.job, "job.out", 20, on_done=received.append)
         self.backend.tail_file.assert_called_once_with(self.job, "job.out", 20)
         self.assertEqual(received, ["last lines\n"])
+
+
+if __name__ == "__main__":
+    unittest.main()
