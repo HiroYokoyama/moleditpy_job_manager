@@ -23,6 +23,16 @@ from .submission_config import (
 HOST_MARK = "  [{host}]"
 
 
+def unique_labels(labels):
+    """``labels`` with repeats numbered, so a picked text maps back to one entry."""
+    seen = {}
+    result = []
+    for label in labels:
+        seen[label] = seen.get(label, 0) + 1
+        result.append(label if seen[label] == 1 else f"{label} ({seen[label]})")
+    return result
+
+
 class SubmissionTemplates:
     def __init__(self, store, selected_files, command, globs, combo, parent, current_host=None):
         self.store = store
@@ -34,6 +44,7 @@ class SubmissionTemplates:
         #: The host the form is for, or None; host-scoped templates follow it.
         self.current_host: Callable[[], Optional[object]] = current_host or (lambda: None)
         self._globs_before_template = []
+        self.note_globs_baseline()
         #: The command this class last filled in by itself. While the field
         #: still holds it, a host switch may replace it with that host's own.
         self._auto_command = ""
@@ -134,6 +145,16 @@ class SubmissionTemplates:
             self._auto_command = ""
             self._apply_template_globs(choice)
 
+    def note_globs_baseline(self) -> None:
+        """Treat the fetch patterns now in the field as not edited by hand.
+
+        Without this the field's built-in default read as a user's own list,
+        so no template's patterns (a Gaussian *.chk) were ever put in.
+        """
+        self._globs_before_template = [
+            g.strip() for g in self.txt_globs.text().split(",") if g.strip()
+        ]
+
     def _apply_template_globs(self, template: CommandTemplate) -> None:
         """Take the fetch patterns from the program that was just chosen.
 
@@ -205,20 +226,19 @@ class SubmissionTemplates:
         choices = self._template_choices()
         if not choices:
             return
+        shown_names = unique_labels([c[0] for c in choices])
         shown, accepted = QInputDialog.getItem(
             self.parent,
             "Delete template",
             "Remove which template?",
-            [c[0] for c in choices],
+            shown_names,
             0,
             False,
         )
-        if not accepted or not shown:
+        if not accepted or not shown or shown not in shown_names:
             return
-        for name, label, host_id in choices:
-            if name == shown:
-                self.store.remove_user_template(label, host_id)
-                break
+        _name, label, host_id = choices[shown_names.index(shown)]
+        self.store.remove_user_template(label, host_id)
         self._reload_templates()
 
     def _manage_templates(self) -> None:
