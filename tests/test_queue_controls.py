@@ -103,8 +103,9 @@ class TestApplyingLimits(unittest.TestCase):
 
     def test_both_limits_are_sent(self):
         apply_queue_limits(self.transport, self.host)
-        self.assertTrue(self.transport.ran("3"))
-        self.assertTrue(self.transport.ran("12"))
+        [command] = self.transport.commands
+        self.assertIn(f"echo 3 > {remote_runner.SLOTS_NAME}", command)
+        self.assertIn(f"echo 12 > {remote_runner.CORES_NAME}", command)
 
     def test_it_costs_one_round_trip(self):
         # Three separate ssh processes before; each is a full handshake on
