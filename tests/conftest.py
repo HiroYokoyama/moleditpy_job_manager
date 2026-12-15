@@ -33,7 +33,9 @@ if os.path.abspath(tempfile.gettempdir()) == os.path.abspath(os.getcwd()):
 # on their own; a run left a few hundred entries in the system temp directory.
 # Everything a run creates -- in this process and in the processes it starts --
 # goes under one directory that is removed when the session ends.
-_SESSION_TMP = tempfile.mkdtemp(prefix="moleditpy_job_manager_tests_")
+# realpath turns the runner's 8.3 short name (RUNNER~1) into the long one,
+# so a path under the fake home has no "~" the tilde tests would mistake.
+_SESSION_TMP = os.path.realpath(tempfile.mkdtemp(prefix="moleditpy_job_manager_tests_"))
 tempfile.tempdir = _SESSION_TMP
 for _name in ("TMP", "TEMP", "TMPDIR"):
     os.environ[_name] = _SESSION_TMP
