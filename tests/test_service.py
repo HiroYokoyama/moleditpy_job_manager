@@ -173,9 +173,19 @@ class TestSubmit(ServiceTestCase):
 
     def test_uploading_state_is_visible_before_completion(self):
         # Nothing runs inline in the real pool, so the record starts UPLOADING.
-        from job_manager.models import Job
+        held = []
+        self.addCleanup(setattr, self.service, "pool", self.service.pool)
+        self.service.pool = MagicMock(_job_manager_stopping=False)
+        self.service.pool.start.side_effect = held.append
+        job = self.submit()
 
-        self.assertEqual(Job(state=STATE_UPLOADING).state, STATE_UPLOADING)
+        self.assertEqual(job.state, STATE_UPLOADING)
+        self.assertEqual(self.store.jobs[job.id].state, STATE_UPLOADING)
+        self.assertEqual(self.transport.commands, [])
+
+        [task] = held
+        task.run_sync()
+        self.assertEqual(self.store.jobs[job.id].state, STATE_SUBMITTED)
 
     def test_preset_auto_download_flag_is_honoured(self):
         job = self.submit(preset=make_preset(auto_download=False))
