@@ -167,6 +167,7 @@ class SubmissionResources(QWidget):
         # Off: a dependency is something to ask for. On by default, it held
         # jobs on SLURM/PBS/SGE hosts behind unrelated ones nobody chose.
         self.chk_chain.setChecked(False)
+        self.chk_chain.toggled.connect(self._refresh_preview)
         self.chk_chain_any = QCheckBox(CHAIN_ANY_TEXT)
         self.chk_chain_any.setToolTip(
             "Release it when that job ends, however it ended, rather than only on success."

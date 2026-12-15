@@ -106,9 +106,14 @@ class _GuiBridge(QObject):
             self._requested.emit(box)
         if not box["done"].wait(timeout):
             with self._lock:
-                self._pending.pop(id(box), None)
+                started = self._pending.pop(id(box), None) is None
                 box.pop("fn", None)
-            raise ApiError(503, "MoleditPy is busy and did not handle the request in time")
+            if not started:
+                raise ApiError(503, "MoleditPy is busy and did not handle the request in time")
+            # Already running on the GUI thread: a 503 now would report a
+            # submission that is happening as one that did not, inviting a
+            # second one.
+            box["done"].wait()
         if "error" in box:
             raise box["error"]
         return box.get("result")

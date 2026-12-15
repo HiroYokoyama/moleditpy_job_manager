@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from typing import List, Optional
 
@@ -47,6 +48,9 @@ from .theme import (
     CY_RED,
     CY_TEAL,
 )
+
+#: A queue id's leading number, past the helper queue's "job_" prefix.
+_QUEUE_NUMBER = re.compile(r"(?:job_)?(\d+)(.*)\Z", re.DOTALL)
 
 COLUMNS = (
     "No.",
@@ -227,7 +231,11 @@ class JobTableModel(QAbstractTableModel):
                 suffix = " — " + " / ".join(reasons) if state == STATE_HELD and reasons else ""
                 if state == STATE_FAILED and job.rc is not None:
                     suffix = f" (rc={job.rc})"
-                elif job.state == STATE_PENDING and job.server_queue_ahead >= 0:
+                elif (
+                    state in (STATE_PENDING, STATE_QUEUED)
+                    and job.state == STATE_PENDING
+                    and job.server_queue_ahead >= 0
+                ):
                     suffix = f" ({queue_position(job.server_queue_ahead)})"
                 return f"{state}{suffix}"
             if column == "After":
@@ -251,7 +259,12 @@ class JobTableModel(QAbstractTableModel):
             column = COLUMNS[index.column()]
             if column == "Queue ID":
                 queue_id = str(job.remote_job_id or "-")
-                return (0, int(queue_id)) if queue_id.isdecimal() else (1, queue_id.casefold())
+                # PBS's 1234.server and the helper's job_10000_<id>.sh order by
+                # their number too, not as text.
+                match = _QUEUE_NUMBER.match(queue_id)
+                if match:
+                    return (0, int(match.group(1)), match.group(2).casefold())
+                return (1, 0, queue_id.casefold())
             if column == "Elapsed":
                 return (
                     job.elapsed()

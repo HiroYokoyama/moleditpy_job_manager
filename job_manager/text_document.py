@@ -220,7 +220,9 @@ def file_stamp(path: str) -> Optional[Tuple[int, int]]:
 
 def _replace_file(target: str, write: Callable[[str], object]) -> None:
     """Write beside ``target`` and move into place, so a failure leaves it intact."""
-    target = os.path.abspath(target)
+    # realpath: replacing a symlink itself would cut it loose and leave the
+    # file it points at unchanged.
+    target = os.path.realpath(target)
     handle, temporary = tempfile.mkstemp(
         prefix=f".{os.path.basename(target)}.", dir=os.path.dirname(target)
     )

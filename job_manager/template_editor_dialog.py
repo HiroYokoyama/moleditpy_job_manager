@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import PLUGIN_VERSION
+from .submission_templates import unique_labels
 from .theme import apply_theme, mark_muted
 from .window_utils import make_independent
 
@@ -269,13 +270,13 @@ class TemplateEditorDialog(QDialog):
         if not hosts:
             QMessageBox.information(self, title, "Add a host first.")
             return None
-        names = [host.name for host in hosts]
+        names = unique_labels([host.name for host in hosts])
         current = self.cmb_host.currentData()
         start = next((i for i, host in enumerate(hosts) if host.id == current), 0)
         name, accepted = QInputDialog.getItem(
             self, title, "Copy to which host?", names, start, False
         )
-        if not accepted or not name:
+        if not accepted or name not in names:
             return None
         return hosts[names.index(name)].id
 

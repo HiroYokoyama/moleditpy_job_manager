@@ -108,8 +108,9 @@ def live_endpoint(directory: str, timeout: float = 0.5) -> Optional[Dict[str, An
 
     Instances share one state directory, so a second MoleditPy finds the first
     one's ``api.json``. It counts only if it names another process *and* that
-    port still accepts a connection: a crash leaves the file behind, and a
-    stale one must not stop this instance from starting its own server.
+    process is still running and that port still accepts a connection: a crash
+    leaves the file behind, and a stale one must not stop this instance from
+    starting its own server.
     """
     try:
         with open(endpoint_path(directory), "r", encoding="utf-8") as handle:
@@ -119,6 +120,12 @@ def live_endpoint(directory: str, timeout: float = 0.5) -> Optional[Dict[str, An
     except (OSError, ValueError, KeyError, TypeError):
         return None
     if pid == os.getpid() or not 0 < port < 65536:
+        return None
+    from .instances import _pid_running
+
+    # The port alone proves nothing: after a crash another program can be
+    # listening there, and it would be handed every client's token.
+    if not _pid_running(pid):
         return None
     try:
         with socket.create_connection((BIND_HOST, port), timeout=timeout):

@@ -788,6 +788,11 @@ class JobServerBackend:
             if exc.status == 409:
                 return False
             if exc.status == 404 and "/admin/" not in path and path.endswith("/hold"):
+                body = exc.body if isinstance(exc.body, dict) else {}
+                if body.get("code") == "job_missing":
+                    raise ValueError(
+                        "This job no longer exists on the Job Server, so it cannot be held there"
+                    ) from exc
                 raise ValueError(
                     "This Job Server is too old to hold jobs; update it to 0.13 or later"
                 ) from exc

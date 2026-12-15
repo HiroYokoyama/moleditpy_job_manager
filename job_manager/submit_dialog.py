@@ -165,6 +165,9 @@ class SubmitDialog(QDialog):
         #: Set by a prefill that brings its own preset (Resubmit): the preset
         #: Settings would open on must not be put over it.
         self._explicit_preset = False
+        #: The helper-queue host the chain box was last reset for: it opens
+        #: unticked there, and a later refresh must not untick the user's choice.
+        self._chain_reset_for = ""
         self._build_ui()
         self.templates = SubmissionTemplates(
             self.store,
@@ -180,6 +183,20 @@ class SubmitDialog(QDialog):
         # So the relay box already shows its greyed-out reason on open, before
         # any file has been added.
         self._update_relay_row()
+        # A job submitted or ended elsewhere changes what this one would follow.
+        self.service.jobs_changed.connect(self._on_jobs_changed)
+        self.finished.connect(self._disconnect_updates)
+        self._updates_connected = True
+
+    def _disconnect_updates(self, *_args) -> None:
+        if not self._updates_connected:
+            return
+        self._updates_connected = False
+        self.service.jobs_changed.disconnect(self._on_jobs_changed)
+
+    def _on_jobs_changed(self) -> None:
+        self._update_chain_row()
+        self._refresh_preview()
 
     # --- prefilling ---------------------------------------------------------
 
@@ -923,7 +940,9 @@ class SubmitDialog(QDialog):
             # sequence that really does depend on the job before it).
             self.chk_chain.setVisible(chainable)
             self.chk_chain.setEnabled(chainable and predecessor is not None)
-            self.chk_chain.setChecked(False)
+            if self._chain_reset_for != host.id:
+                self._chain_reset_for = host.id
+                self.chk_chain.setChecked(False)
             self.chk_chain_any.setVisible(False)
             self.lbl_chain.setVisible(True)
             waiting = len(self.store.runnable_jobs(host.id))
@@ -938,6 +957,7 @@ class SubmitDialog(QDialog):
             )
             return
 
+        self._chain_reset_for = ""
         # A limit the user can untick is not a limit, so where one is set the
         # host decides and the manual controls step aside.
         self.chk_chain.setVisible(chainable and not limit)
@@ -1099,6 +1119,8 @@ class SubmitDialog(QDialog):
         self.txt_submit_options.setText(preset.submit_options or "")
         self.txt_command.setText(preset.command_template)
         self.txt_globs.setText(", ".join(preset.fetch_globs or []))
+        if getattr(self, "templates", None) is not None:
+            self.templates.note_globs_baseline()
         if preset.name in ("default", ""):
             self.chk_auto_download.setChecked(bool(self.store.get_pref("auto_download", False)))
         else:
@@ -1809,7 +1831,7 @@ class SubmitDialog(QDialog):
         if batch:
             try:
                 self._submit_batch(host, preset, files, server_resources=server_resources)
-            except ValueError as exc:
+            except (ValueError, OSError) as exc:
                 self._submit_notice(str(exc))
                 return
             self.accept()
@@ -1866,31 +1888,72 @@ class SubmitDialog(QDialog):
                 "so it has to wait for it. Untick Force run, or wait until that job is done.",
             )
             return
-        if after is None and relay_job is not None and relay_job.is_active:
-            # Must not start before the relay source finishes; afterok, not
-            # afterany, since a failed source leaves nothing worth copying.
-            after = relay_job
-            chain_any = False
-        self.service.submit(
-            host,
-            preset,
-            name,
-            files,
-            after_job=after,
-            start_after=self.selected_start_time(),
-            chain_any=chain_any,
-            relay_source_dir=relay_source_dir,
-            relay_filenames=relay_filenames,
-            remote_dir=remote_dir,
-            remote_input=self.remote_input(),
-            upload_files=upload_files,
-            force_run=self.force_requested(),
-            force_after_previous=self.force_wait_requested(),
-            note=self.txt_note.text(),
-            **self._download_choices(),
-        )
+        if relay_job is not None and relay_job.is_active and not self._waits_for(after, relay_job):
+            # The copy runs first thing in the job script, so it must not
+            # start before the relay source finishes, whichever job a chain
+            # or a slot limit would otherwise put it behind.
+            lane = (
+                self._lane_of(host, relay_job) if after is not None and self.slot_limit() else None
+            )
+            if lane:
+                # Joins the source's lane rather than the shortest one, which
+                # keeps the slot limit.
+                after = lane[-1]
+                chain_any = chain_any and after is not relay_job
+            elif after is None:
+                # afterok, not afterany: a failed source leaves nothing worth copying.
+                after = relay_job
+                chain_any = False
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Submit",
+                    f"This job reuses a file from '{relay_job.name}', which has not finished, "
+                    f"but it would run after '{after.name}', which does not wait for it.\n\n"
+                    "Untick 'Run after the job already queued', or wait until that job is done.",
+                )
+                return
+        try:
+            self.service.submit(
+                host,
+                preset,
+                name,
+                files,
+                after_job=after,
+                start_after=self.selected_start_time(),
+                chain_any=chain_any,
+                relay_source_dir=relay_source_dir,
+                relay_filenames=relay_filenames,
+                remote_dir=remote_dir,
+                remote_input=self.remote_input(),
+                upload_files=upload_files,
+                force_run=self.force_requested(),
+                force_after_previous=self.force_wait_requested(),
+                note=self.txt_note.text(),
+                **self._download_choices(),
+            )
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Submit", str(exc))
+            return
         self._remember(host, preset)
         self.accept()
+
+    def _waits_for(self, job: Optional[Job], predecessor: Job) -> bool:
+        """True when ``job`` is ``predecessor`` or chained somewhere behind it."""
+        seen = set()
+        while job is not None and job.id not in seen:
+            if job.id == predecessor.id:
+                return True
+            seen.add(job.id)
+            job = self.store.jobs.get(job.after_job_id) if job.after_job_id else None
+        return False
+
+    def _lane_of(self, host: HostProfile, job: Job) -> Optional[List[Job]]:
+        """The slot-limit lane ``job`` runs in, if it is in one."""
+        for lane in self.store.chain_lanes(host.id):
+            if any(member.id == job.id for member in lane):
+                return lane
+        return None
 
     def _submit_batch(
         self, host: HostProfile, preset: SubmitPreset, files: List[str], *, server_resources=None

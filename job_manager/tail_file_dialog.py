@@ -106,6 +106,8 @@ class TailFileDialog(QDialog):
                 "",
             )
 
+        # The path itself wins over a same-named file in a subdirectory.
+        exact_item = leaf_item = None
         for name in names:
             if not name:
                 continue
@@ -119,9 +121,12 @@ class TailFileDialog(QDialog):
             item = QTreeWidgetItem(parent) if parent is not None else QTreeWidgetItem(self.tree)
             item.setText(0, leaf)
             item.setData(0, PATH_ROLE, name)
-            if default_file and (name == default_file or leaf == default_file):
-                default_item = item
+            if default_file and name == default_file:
+                exact_item = item
+            elif default_file and leaf == default_file and leaf_item is None:
+                leaf_item = item
 
+        default_item = exact_item if exact_item is not None else leaf_item
         self.sorter.sort()
         if filtering:
             # Every row left is a match; folders closed would hide them.

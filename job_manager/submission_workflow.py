@@ -115,7 +115,13 @@ class SubmissionWorkflow:
 
             job.note_history = [history_entry("note", note=job.note)]
         job.touch(STATE_UPLOADING)
-        self.service.store.add_job(job)
+        try:
+            self.service.store.add_job(job)
+        except OSError:
+            # No worker will ever settle a record that could not be saved.
+            self.service.store.jobs.pop(job.id, None)
+            self.service.store.invalidate_chains()
+            raise
         self.service.jobs_changed.emit()
         # Basename is the same either way, so {input} means the same thing for both.
         to_upload = list(upload_files) if upload_files else list(local_files)
@@ -133,10 +139,16 @@ class SubmissionWorkflow:
                     raise ValueError("Job Server file relay is not supported")
                 if after_job and after_job.host_id != host.id:
                     raise ValueError("Job Server predecessor belongs to another host")
-                after_id = self.service._chain_pid(after_job) if after_job else None
-                if after_job and not after_id:
+                after_id = (
+                    self.service._chain_pid(after_job, require_success=not job.chain_any)
+                    if after_job
+                    else ""
+                )
+                # Empty for a predecessor that already ended in a way this job
+                # accepts: nothing is left to wait for, as on the SSH path.
+                if after_job and not after_id and not after_job.is_terminal:
                     raise ValueError("Job Server predecessor has not been submitted on this host")
-                return backend_for(host).submit(preset, job, to_upload, after_id)
+                return backend_for(host).submit(preset, job, to_upload, after_id or None)
             # Resolved here, not at dispatch: reading the pid too early (before
             # submission) chained the second of two quick submissions behind
             # nothing, so both ran at once.
@@ -267,6 +279,7 @@ class SubmissionWorkflow:
             ):
                 setattr(stored, field, getattr(job, field))
             stored.remote_dir = job.remote_dir
+            stored.remote_input = job.remote_input
             stored.remote_job_id = job.remote_job_id
             stored.log_file = job.log_file
             # The poller reads the sentinel by this name; wrong name reads as LOST.
