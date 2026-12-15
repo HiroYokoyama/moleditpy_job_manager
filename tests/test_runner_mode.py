@@ -169,10 +169,8 @@ class TestSubmitting(RunnerModeTestCase):
         self.assertNotIn(
             f"{self.directory}/queue/{job.remote_job_id}", self.transport.uploaded_text
         )
-        self.assertLess(
-            self.index_of(f'mv "tmp/{job.remote_job_id}"'),
-            len(self.transport.commands),
-        )
+        entry = job.remote_job_id
+        self.index_of(f'mv "tmp/{entry}" "queue/{entry}"')
 
     def test_the_runner_is_started_only_after_the_job_is_queued(self):
         # The other order is a silent dropped job: a runner started first can
