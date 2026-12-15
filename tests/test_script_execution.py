@@ -11,6 +11,7 @@ that does have one, so this actually runs there).
 
 import os
 import subprocess
+import shutil
 import tempfile
 import time
 import unittest
@@ -27,6 +28,7 @@ BASH = find_bash()
 class TestGeneratedScriptSemantics(unittest.TestCase):
     def run_script(self, command_template, scheduler_name="shell"):
         workdir = tempfile.mkdtemp(prefix="script_exec_")
+        self.addCleanup(shutil.rmtree, workdir, ignore_errors=True)
         script = get_scheduler(scheduler_name).build_script(
             "t", SubmitPreset(command_template=command_template), "mol.inp", "job.log"
         )
@@ -65,7 +67,9 @@ class TestGeneratedScriptSemantics(unittest.TestCase):
         # sentinel path followed it there instead of landing in the job's own
         # directory, and a real failure read back as LOST.
         job_dir = tempfile.mkdtemp(prefix="jobdir_")
+        self.addCleanup(shutil.rmtree, job_dir, ignore_errors=True)
         elsewhere = tempfile.mkdtemp(prefix="elsewhere_")
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
         script = get_scheduler("shell").build_script(
             "t",
             SubmitPreset(command_template=f"cd {elsewhere}; definitely_not_a_real_command_xyz"),
@@ -88,6 +92,7 @@ class TestGeneratedScriptSemantics(unittest.TestCase):
 
     def test_a_stale_sentinel_is_cleared_before_the_run(self):
         workdir = tempfile.mkdtemp(prefix="stale_")
+        self.addCleanup(shutil.rmtree, workdir, ignore_errors=True)
         with open(os.path.join(workdir, SENTINEL_NAME), "w", encoding="utf-8") as handle:
             handle.write("99")
         script = get_scheduler("shell").build_script(
@@ -112,6 +117,7 @@ class TestGeneratedScriptSemantics(unittest.TestCase):
 
     def test_pre_commands_run_before_the_payload(self):
         workdir = tempfile.mkdtemp(prefix="pre_")
+        self.addCleanup(shutil.rmtree, workdir, ignore_errors=True)
         preset = SubmitPreset(
             command_template="echo $MOLEDITPY_TEST > out.txt",
             pre_commands=["export MOLEDITPY_TEST=configured"],
@@ -135,6 +141,7 @@ class TestAKilledJobIsNotRecordedAsSuccess(unittest.TestCase):
 
     def _write_script(self, payload="sleep 30"):
         workdir = tempfile.mkdtemp(prefix="killed_job_")
+        self.addCleanup(shutil.rmtree, workdir, ignore_errors=True)
         script = get_scheduler("shell").build_script(
             "t", SubmitPreset(command_template=payload), "mol.inp", "job.log"
         )

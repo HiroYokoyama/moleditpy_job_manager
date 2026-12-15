@@ -126,6 +126,7 @@ class TestShortId(unittest.TestCase):
 class TestSubmit(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="submit_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.input_path = _write(self.tmp, "mol.inp", "! B3LYP\n")
         self.host = make_host()
         self.preset = make_preset()
@@ -397,6 +398,7 @@ class TestFileSelection(unittest.TestCase):
 class TestFetchResults(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="fetch_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         # rc=0: a job that finished cleanly, which is the only case where the
         # wrapper's own log is dropped. A failure keeps it.
         self.job = make_job(fetch_globs=["*.out"], rc=0)
@@ -504,6 +506,7 @@ class TestRoundTrip(unittest.TestCase):
 
     def test_full_cycle(self):
         tmp = tempfile.mkdtemp(prefix="roundtrip_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         input_path = _write(tmp, "mol.inp")
         host = make_host()
         preset = make_preset(fetch_globs=["*.out"])

@@ -1,6 +1,7 @@
 """JobService: submit, state transitions, auto-download, cancel, teardown."""
 
 import os
+import shutil
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -29,6 +30,7 @@ from .test_poller import SyncPool  # noqa: E402
 class ServiceTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="service_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = JobStore(self.tmp)
         self.store.set_pref("download_root", os.path.join(self.tmp, "downloads"))
         self.host = make_host()

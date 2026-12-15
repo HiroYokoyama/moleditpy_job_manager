@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -39,6 +40,7 @@ from .test_poller import SyncPool  # noqa: E402
 class DialogTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="dialogs_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = JobStore(self.tmp)
         self.store.set_pref("download_root", os.path.join(self.tmp, "dl"))
         self.host = make_host()
@@ -94,6 +96,7 @@ class TestPickPrimaryResult(unittest.TestCase):
 class TestOpenInHost(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="openhost_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.path = os.path.join(self.tmp, "mol.out")
         with open(self.path, "w", encoding="utf-8") as handle:
             handle.write("x")
