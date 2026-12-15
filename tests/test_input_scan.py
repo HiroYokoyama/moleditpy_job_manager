@@ -127,9 +127,9 @@ class TestTheOtherPrograms(unittest.TestCase):
         found = scan_text("$rem\n  MEM_TOTAL 8000\n  METHOD b3lyp\n$end\n")
         self.assertEqual((found.program, found.memory_mb), ("Q-Chem", 8000))
 
-    def test_gamess_megawords_are_eight_bytes_each(self):
+    def test_gamess_mwords_is_per_process_so_no_total_is_claimed(self):
         found = scan_text(" $CONTRL SCFTYP=RHF $END\n $SYSTEM MWORDS=250 $END\n")
-        self.assertEqual((found.program, found.memory_mb), ("GAMESS", 2000))
+        self.assertFalse(found.found)
 
 
 class TestItRefusesToGuess(unittest.TestCase):

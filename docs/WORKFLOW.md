@@ -608,10 +608,10 @@ have already typed.
 |---|---|
 | ORCA | `%maxcore` × `%pal nprocs` (or `! PALn`) |
 | Gaussian | `%mem`, `%nprocshared` |
-| Psi4 | `memory 8 GB` |
+| Psi4 | `memory 8 GB` (also `GiB`, `MiB`) |
 | NWChem | `memory total 4000 mb` |
 | Q-Chem | `MEM_TOTAL` |
-| GAMESS | `MWORDS` (× 8 MB) |
+| GAMESS | Not read: `MWORDS` is per process, and the process count is not in the input |
 
 **ORCA's `%maxcore` is per core**, which is the trap here: `%maxcore 3000` with
 `%pal nprocs 8` is a 24 GB job, not a 3 GB one. Gaussian's `%mem` is a total
