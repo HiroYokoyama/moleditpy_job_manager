@@ -445,7 +445,9 @@ class HostsDialog(QDialog):
         # and asking "has this changed?" must not be what changes it.
         from copy import deepcopy
 
-        return self._collect(deepcopy(self._current)).to_dict()
+        # Unvalidated: an unfinished URL raised here, and with it every Close,
+        # Esc and click on another host, leaving no way out of the window.
+        return self._collect(deepcopy(self._current), validate=False).to_dict()
 
     def _is_dirty(self) -> bool:
         if self._current is None or not self.form_box.isEnabled():
@@ -472,8 +474,7 @@ class HostsDialog(QDialog):
         if answer == QMessageBox.StandardButton.Save:
             # Without reloading: the list has already moved to the host the
             # user clicked, and re-selecting the saved one would take it back.
-            self._save_current(reload=False)
-            return True
+            return self._save_current(reload=False) is not None
         return answer == QMessageBox.StandardButton.Discard
 
     def _reselect_current(self) -> None:
@@ -774,7 +775,9 @@ class HostsDialog(QDialog):
         host = self._current or self._selected_host()
         if host is None:
             return
-        export_copy = self._collect(HostProfile.from_dict(host.to_dict()))
+        export_copy = self._collected_copy(host, "Export host profile")
+        if export_copy is None:
+            return
         presets = self.store.presets_for_host(host.id)
         default_preset_id = self.store.default_preset_id(host.id)
         dialog = HostExportDialog(export_copy, presets, self)
@@ -863,8 +866,17 @@ class HostsDialog(QDialog):
         else:
             self.lbl_test.setText(f"Imported '{resolved.host.name}'.")
 
-    def _collect(self, host: HostProfile) -> HostProfile:
-        return self.profile_form._collect(host)
+    def _collect(self, host: HostProfile, validate: bool = True) -> HostProfile:
+        return self.profile_form._collect(host, validate=validate)
+
+    def _collected_copy(self, host: HostProfile, title: str) -> Optional[HostProfile]:
+        """The form applied to a copy of ``host``, or None after saying why it cannot be."""
+        try:
+            return self._collect(HostProfile.from_dict(host.to_dict()))
+        except ValueError as exc:
+            self.lbl_test.setText(str(exc))
+            QMessageBox.warning(self, title, str(exc))
+            return None
 
     def _save_current(self, reload: bool = True) -> Optional[HostProfile]:
         """Write the form to the selected profile.
@@ -876,6 +888,10 @@ class HostsDialog(QDialog):
         """
         host = self._current or self._selected_host()
         if host is None:
+            return None
+        # Checked on a copy first: the profile is the one in the store, and a
+        # URL that failed half-way through left it holding the bad value.
+        if self._collected_copy(host, "Save host") is None:
             return None
         self._collect(host)
         self.store.add_host(host)
@@ -905,7 +921,7 @@ class HostsDialog(QDialog):
         fight a control whose state is being read back from the host.
         """
         host = self._current or self._selected_host()
-        if host is None:
+        if host is None or self._collected_copy(host, "Save host") is None:
             return None
         self._collect(host)
         self.store.save_settings()
@@ -1129,9 +1145,11 @@ class HostsDialog(QDialog):
     # --- connection test ----------------------------------------------------
 
     def _test_connection(self) -> None:
+        if self._current is None and self._selected_host() is None:
+            self.lbl_test.setText("Select a host first.")
+            return
         host = self._save_current()
         if host is None:
-            self.lbl_test.setText("Select a host first.")
             return
         if not host.hostname and not host.is_local:
             self.lbl_test.setText("Enter a hostname first.")
