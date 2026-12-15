@@ -279,7 +279,8 @@ class PowerShellDialect(Dialect):
 
     def where_am_i(self, path: str) -> str:
         return (
-            f"Set-Location -LiteralPath {self.quote(path)}; (Get-Location).ProviderPath; "
+            f"Set-Location -LiteralPath {self.quote(path)} -ErrorAction Stop; "
+            "(Get-Location).ProviderPath; "
             "[Environment]::UserName; [System.Net.Dns]::GetHostName()"
         )
 
@@ -349,7 +350,9 @@ class PowerShellDialect(Dialect):
     def run_in(self, directory: str, command: str) -> str:
         # `;` not `&&`: Windows PowerShell 5.1 has no pipeline chain operators
         # at all, and `&&` there is a parser error rather than a no-op.
-        return f"Set-Location -LiteralPath {self.quote(directory)}; {command}"
+        # Stop, or a missing directory is reported and the command runs anyway
+        # wherever the session started.
+        return f"Set-Location -LiteralPath {self.quote(directory)} -ErrorAction Stop; {command}"
 
     def probe(self) -> str:
         return "'moleditpy_ok'; [System.Net.Dns]::GetHostName()"

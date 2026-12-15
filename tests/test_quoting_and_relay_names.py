@@ -99,5 +99,30 @@ class TestRelayingANameThatStartsWithADash(unittest.TestCase):
             self.assertEqual(handle.read(), "nested")
 
 
+class TestAMissingDirectoryStopsPowerShell(unittest.TestCase):
+    def test_the_commands_stop_when_set_location_fails(self):
+        for command in (
+            dialect.POWERSHELL.run_in("C:/jobs/gone", "whoami"),
+            dialect.POWERSHELL.where_am_i("C:/jobs/gone"),
+        ):
+            with self.subTest(command=command):
+                first = command.split(";", 1)[0]
+                self.assertTrue(first.startswith("Set-Location"))
+                self.assertIn("-ErrorAction Stop", first)
+
+    @unittest.skipUnless(POWERSHELL, "needs PowerShell")
+    def test_where_am_i_reports_no_directory_it_is_not_in(self):
+        missing = os.path.join(tempfile.gettempdir(), "moleditpy_no_such_dir_x1")
+        result = subprocess.run(
+            [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command"]
+            + [dialect.POWERSHELL.where_am_i(missing)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), "")
+
+
 if __name__ == "__main__":
     unittest.main()
