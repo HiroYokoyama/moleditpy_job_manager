@@ -109,8 +109,12 @@ class RunnerHarness(unittest.TestCase):
         after: str = "",
         require_success: bool = True,
         priority: int = 0,
+        staged: bool = False,
     ) -> str:
-        """Write a job's wrapper and queue a script for it, as the plugin does."""
+        """Write a job's wrapper and queue a script for it, as the plugin does.
+
+        ``staged`` stops after the write to tmp/, leaving the move to the test.
+        """
         job_dir = os.path.join(self.jobs, job_id)
         os.makedirs(job_dir, exist_ok=True)
         with open(os.path.join(job_dir, "run.sh"), "w", encoding="utf-8", newline="\n") as handle:
@@ -142,12 +146,14 @@ class RunnerHarness(unittest.TestCase):
         temp = os.path.join(self.dir, "tmp", entry)
         with open(temp, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(script)
-        os.replace(temp, os.path.join(self.dir, "queue", entry))
+        if not staged:
+            os.replace(temp, os.path.join(self.dir, "queue", entry))
         return entry
 
-    def start_runner(self):
+    def start_runner(self, env=None):
         process = subprocess.Popen(
             [BASH, "-lc", f"exec bash {shlex.quote(bash_path(self.script_path))}"],
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
@@ -641,25 +647,28 @@ class TestTheShutdownRace(RunnerHarness):
     """The one race that makes "exit when empty" safe or unsafe."""
 
     def test_a_job_queued_as_the_runner_exits_is_not_dropped(self):
-        # Enqueue repeatedly around the moment the runner decides to leave. The
-        # runner re-checks the queue after releasing its lock precisely so that
-        # a job landing in this window is still picked up.
+        # bbb lands in queue/ at the one moment that matters: after the runner
+        # has seen an empty queue, before its lock is gone. An exported rm
+        # does the move as the runner calls "rm -rf lock", so the same runner
+        # must notice bbb on its second look, with no restart to cover for it.
         self.enqueue("aaa", "exit 0")
-        process = self.start_runner()
-        self.wait_for(lambda: self.listing().get("aaa") == "done", what="aaa to finish")
+        entry = self.enqueue("bbb", f"touch {self.marker('ran')}", staged=True)
+        staged = os.path.join(self.dir, "tmp", entry)
+        env = dict(os.environ)
+        env["BASH_FUNC_rm%%"] = (
+            '() { if [ "$1" = -rf ] && [ "$2" = lock ] && [ -f tmp/' + entry + " ]; "
+            "then mv tmp/" + entry + " queue/" + entry + '; fi; command rm "$@"; }'
+        )
+        process = self.start_runner(env=env)
 
-        entry = self.enqueue("bbb", f"touch {self.marker('ran')}")
-
-        if process.poll() is None:
-            self.wait_for(
-                lambda: self.status(entry) == "0" or process.poll() is not None,
-                what="bbb to run or the runner to leave",
-            )
-        if self.status(entry) != "0":
-            # The runner had already gone; the plugin's own "ensure a runner is
-            # up" step is what covers this half, so simulate it.
-            self.start_runner()
+        self.wait_for(
+            lambda: not os.path.exists(staged) or process.poll() is not None,
+            what="the runner to release its lock",
+        )
+        if os.path.exists(staged):
+            self.skipTest("this bash does not import exported functions")
         self.wait_for(lambda: self.status(entry) == "0", what="bbb to run")
+        self.assertTrue(os.path.exists(self.marker("ran")))
 
     def test_the_lock_is_released_on_exit(self):
         self.enqueue("aaa", "exit 0")
