@@ -36,6 +36,7 @@ import base64
 import time
 from typing import Dict, Iterable, List, Sequence
 
+from ..dialect import ps_single_quoted
 from ..models import SubmitPreset, sanitize_name
 from ..remote_paths import join as join_path
 from .base import (
@@ -61,9 +62,9 @@ def ps_quote(value: str) -> str:
 
     Single quotes, not double: inside double quotes PowerShell expands ``$``
     and backticks, and a remote path is not something to hand to an expression
-    parser. The only escape needed is a doubled single quote.
+    parser. The only escape needed is a doubled quote, typographic ones included.
     """
-    return "'" + str(value or "").replace("'", "''") + "'"
+    return ps_single_quoted(value)
 
 
 class WindowsScheduler(Scheduler):

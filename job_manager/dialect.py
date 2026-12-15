@@ -20,6 +20,7 @@ the user's profile directory before quoting.
 from __future__ import annotations
 
 import base64
+import re
 import shlex
 from typing import List, Sequence
 
@@ -42,6 +43,21 @@ PRESENT = "PRESENT"
 #: What :meth:`Dialect.stat` prints first: what the path is, if anything.
 FILE = "FILE"
 DIRECTORY = "DIRECTORY"
+
+
+#: Every character PowerShell takes as a single quote: the ASCII one and the
+#: four typographic ones, U+2018 to U+201B.
+_PS_SINGLE_QUOTES = re.compile("['\u2018\u2019\u201a\u201b]")
+
+
+def ps_single_quoted(text: str) -> str:
+    """``text`` as a PowerShell single-quoted string literal.
+
+    PowerShell closes a single-quoted string on a curly quote as readily as on
+    ``'``, so a name like ``Bob\u2019s`` ended the literal early and left the rest
+    to be parsed as code unless each of those is doubled too.
+    """
+    return "'" + _PS_SINGLE_QUOTES.sub(lambda m: m.group(0) * 2, str(text or "")) + "'"
 
 
 class Dialect:
@@ -198,7 +214,7 @@ class PowerShellDialect(Dialect):
         # also disagreed with schedulers.windows.ps_quote, which never expanded
         # it, so the runner queue and the plugin's own housekeeping commands
         # were pointed at two different directories on the same host.
-        return "'" + str(path or "").replace("'", "''") + "'"
+        return ps_single_quoted(path)
 
     def mkdirs(self, path: str) -> str:
         # -Force is the -p: it creates parents and is silent when the directory
