@@ -100,3 +100,27 @@ def test_export_reports_instead_of_raising(dialog):
         window._export_host()
     assert warned.call_count == 1
     export.assert_not_called()
+
+
+def test_add_asks_before_dropping_unsaved_edits(dialog):
+    window, store, host = dialog
+    window.txt_name.setText("edited")
+    with patch(
+        "job_manager.hosts_dialog.QMessageBox.question",
+        return_value=QMessageBox.StandardButton.Cancel,
+    ) as asked:
+        window._add_host()
+    assert asked.call_count == 1
+    assert [h.name for h in store.host_list()] == ["example"]
+    assert window.txt_name.text() == "edited"
+
+
+def test_add_can_save_the_edits_first(dialog):
+    window, store, host = dialog
+    window.txt_name.setText("edited")
+    with patch(
+        "job_manager.hosts_dialog.QMessageBox.question",
+        return_value=QMessageBox.StandardButton.Save,
+    ):
+        window._add_host()
+    assert sorted(h.name for h in store.host_list()) == ["edited", "new host"]

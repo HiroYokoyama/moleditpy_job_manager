@@ -508,6 +508,10 @@ class HostsDialog(QDialog):
         super().reject()
 
     def _add_host(self) -> None:
+        # The reload below selects the new host with the question suppressed,
+        # so without asking here the edits in the form were dropped silently.
+        if not self._confirm_discard():
+            return
         host = HostProfile(name="new host", remote_root="~/moleditpy_jobs")
         self.store.add_host(host)
         self._reload_list(select_id=host.id)
