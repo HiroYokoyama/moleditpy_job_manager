@@ -25,7 +25,7 @@ import subprocess
 import sys
 from typing import List, Optional
 
-from .base import CommandResult, Transport, TransportError
+from .base import POWERSHELL_UTF8, CommandResult, Transport, TransportError
 
 #: Where a bash lives on Windows when it is not on PATH.
 _WINDOWS_BASH_CANDIDATES = (
@@ -166,6 +166,8 @@ class LocalTransport(Transport):
 
         self._require_shell()
         wrapped = remote_paths.wrap_login(cmd, self.host.environment_commands())
+        if self.kind == SHELL_POWERSHELL:
+            wrapped = POWERSHELL_UTF8 + "\n" + wrapped
         limit = int(timeout or self.host.command_timeout or 60)
         argv: List[str] = self._argv(wrapped)
         try:

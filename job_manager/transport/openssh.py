@@ -30,6 +30,7 @@ from .base import (
     Transport,
     TransportError,
     host_key_problem,
+    utf8_output,
 )
 
 #: ControlMaster multiplexing needs a unix socket; OpenSSH-for-Windows has none.
@@ -171,7 +172,8 @@ class OpenSSHTransport(Transport):
 
         # A Windows host is sent base64 PowerShell: see dialect.wrap_remote.
         wrapped = dialect.wrap_remote(
-            self.host, remote_paths.wrap_login(cmd, self.host.environment_commands())
+            self.host,
+            utf8_output(self.host, remote_paths.wrap_login(cmd, self.host.environment_commands())),
         )
         limit = int(timeout or self.host.command_timeout or 60)
         return self._spawn(self._ssh_argv(wrapped), limit, "remote command")

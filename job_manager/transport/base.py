@@ -70,6 +70,27 @@ def host_key_problem(message: str) -> str:
     return ""
 
 
+#: Put ahead of every PowerShell command a transport runs. Redirected output is
+#: otherwise written in the OEM code page (cp932, cp437), which this side reads
+#: as UTF-8, so a non-ASCII file name came back as U+FFFD and could not then be
+#: fetched; and Windows PowerShell 5.1 reads a UTF-8 file without a BOM as
+#: ANSI. The setter is guarded because it throws in a process with no console.
+POWERSHELL_UTF8 = (
+    "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } "
+    "catch { }\n"
+    "$PSDefaultParameterValues['Get-Content:Encoding'] = 'UTF8'"
+)
+
+
+def utf8_output(host, command: str) -> str:
+    """``command`` set up to write UTF-8, when ``host`` is driven through PowerShell."""
+    from .. import dialect
+
+    if dialect.for_host(host) is dialect.POWERSHELL:
+        return POWERSHELL_UTF8 + "\n" + command
+    return command
+
+
 @dataclass
 class CommandResult:
     """Outcome of one remote command."""
