@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -220,12 +221,13 @@ class TestTheMemoryProbeReadsWhatItIsGiven(unittest.TestCase):
 
     def parse_meminfo(self, text: str) -> host_stats.HostStats:
         self.assertIsNotNone(self.AWK, "the meminfo awk program moved; update this test")
-        directory = tempfile.mkdtemp(prefix="meminfo_")
+        # A space, as a Windows profile path can have one.
+        directory = tempfile.mkdtemp(prefix="meminfo dir_")
         self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
         path = os.path.join(directory, "meminfo")
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
-        script = f"awk '{self.AWK.group(1)}' {bash_path(path)}"
+        script = f"awk '{self.AWK.group(1)}' {shlex.quote(bash_path(path))}"
         proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return host_stats.parse(proc.stdout)
