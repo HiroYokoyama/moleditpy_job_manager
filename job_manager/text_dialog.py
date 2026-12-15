@@ -514,7 +514,8 @@ class TextDialog(QDialog):
         try:
             self._store.set_pref(self.PREF_INTERVAL, int(self.spin_interval.value()))
             self._store.set_pref(self.PREF_ENABLED, bool(self.chk_auto_refresh.isChecked()))
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError, OSError):
+            # An unwritable settings file must not keep the window from closing.
             logging.debug("Job Manager: could not remember the tail interval", exc_info=True)
 
     def _trigger_refresh(self) -> None:
