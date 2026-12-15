@@ -1049,8 +1049,13 @@ def poll_runner(transport: Transport, host: HostProfile, jobs: Sequence[Job]) ->
                         updates.pop(job.id, None)
                     else:
                         updates[job.id] = states[place]
-                elif place == "done":
-                    updates.pop(job.id, None)  # The next poll reads its completion evidence.
+                elif place == "done" and where.get(job.id) != "done":
+                    # It reached done/ between the two listings, so its
+                    # evidence may not have been written when it was read; the
+                    # next poll reads it. Seen in done/ both times, a job with
+                    # no exit code anywhere is over and LOST: holding it back
+                    # every poll left it RUNNING for ever.
+                    updates.pop(job.id, None)
     return updates
 
 
