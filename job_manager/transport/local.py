@@ -18,6 +18,7 @@ truncating the file onto itself.
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import subprocess
@@ -195,6 +196,10 @@ class LocalTransport(Transport):
                 # Job directory and download directory are the same place;
                 # copying would truncate the file onto itself.
                 return
+            if not os.path.isfile(source):
+                # Checked before makedirs, which otherwise left the target's
+                # empty directories behind for a copy that could never happen.
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), source)
             os.makedirs(os.path.dirname(os.path.abspath(destination)), exist_ok=True)
             shutil.copyfile(source, destination)
         except OSError as exc:
