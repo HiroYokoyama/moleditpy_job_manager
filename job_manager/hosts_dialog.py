@@ -79,6 +79,25 @@ def _running_on_windows() -> bool:
     return sys.platform == "win32"
 
 
+#: Options under which ssh does not reach the host directly, or checks its key
+#: under another name, so a key read over a direct connection is not the one.
+_INDIRECT_SSH_OPTIONS = ("proxyjump", "proxycommand", "hostkeyalias")
+
+
+def _reached_indirectly(host: HostProfile) -> bool:
+    """Whether ssh reaches ``host`` through something a direct key read would skip."""
+    from .transport.paramiko_backend import ssh_config_for
+
+    if host.jump_host:
+        return True
+    for option in host.ssh_options or []:
+        key = option.strip().replace("=", " ").split(" ", 1)[0].casefold()
+        if key in _INDIRECT_SSH_OPTIONS:
+            return True
+    config = ssh_config_for(host.hostname)
+    return any(config.get(key) for key in _INDIRECT_SSH_OPTIONS)
+
+
 class HostsDialog(QDialog):
     """Create, edit and remove host profiles."""
 
@@ -1223,7 +1242,10 @@ class HostsDialog(QDialog):
         """
         from .transport.paramiko_backend import PARAMIKO_AVAILABLE, read_host_key
 
-        if not PARAMIKO_AVAILABLE:
+        if not PARAMIKO_AVAILABLE or _reached_indirectly(host):
+            # The key is read over a direct connection. Behind a jump host that
+            # either fails or reaches some other machine by the same name, and
+            # the key filed was then not the one ssh goes on to check.
             QMessageBox.information(
                 self,
                 "Unknown host key",

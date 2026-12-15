@@ -124,3 +124,40 @@ def test_add_can_save_the_edits_first(dialog):
     ):
         window._add_host()
     assert sorted(h.name for h in store.host_list()) == ["edited", "new host"]
+
+
+@pytest.mark.parametrize(
+    "fields, config",
+    [
+        ({"jump_host": "bastion.example.org"}, {}),
+        ({"ssh_options": ["ProxyJump=bastion.example.org"]}, {}),
+        ({}, {"proxyjump": "bastion.example.org"}),
+        ({}, {"proxycommand": "ssh -W %h:%p bastion.example.org"}),
+    ],
+)
+def test_a_host_behind_a_jump_host_is_sent_to_a_terminal(dialog, fields, config):
+    window, _store, _host = dialog
+    host = HostProfile(name="inner", hostname="inner.example.org", **fields)
+    with (
+        patch("job_manager.transport.paramiko_backend.PARAMIKO_AVAILABLE", True),
+        patch("job_manager.transport.paramiko_backend.ssh_config_for", return_value=config),
+        patch("job_manager.hosts_dialog.QMessageBox.information") as told,
+        patch("job_manager.hosts_dialog.run_async") as read,
+    ):
+        window._offer_trust(host)
+    assert told.call_count == 1
+    read.assert_not_called()
+
+
+def test_a_direct_host_has_its_key_read(dialog):
+    window, _store, _host = dialog
+    host = HostProfile(name="direct", hostname="direct.example.org")
+    with (
+        patch("job_manager.transport.paramiko_backend.PARAMIKO_AVAILABLE", True),
+        patch("job_manager.transport.paramiko_backend.ssh_config_for", return_value={}),
+        patch("job_manager.hosts_dialog.QMessageBox.information") as told,
+        patch("job_manager.hosts_dialog.run_async") as read,
+    ):
+        window._offer_trust(host)
+    told.assert_not_called()
+    assert read.call_count == 1
