@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import base64
 import binascii
-import fnmatch
 import hashlib
 import hmac
 import os
+import re
 from dataclasses import dataclass
 from typing import List, Set, Tuple
 
@@ -56,6 +56,15 @@ def _hashed_match(pattern: str, name: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
+def _pattern_match(name: str, pattern: str) -> bool:
+    # ssh's patterns know only * and ?. fnmatch also reads [...] as a class,
+    # so "[myhost]:2222" never matched itself: a key for a non-default port
+    # was appended again on every accept, and a different one was added
+    # beside it instead of being refused.
+    regex = re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
+    return re.fullmatch(regex, name, re.DOTALL) is not None
+
+
 def _hosts_match(hosts: str, name: str) -> bool:
     if hosts.startswith("|1|"):
         return _hashed_match(hosts, name)
@@ -63,7 +72,7 @@ def _hosts_match(hosts: str, name: str) -> bool:
     lowered = name.lower()
     for pattern in hosts.split(","):
         negated = pattern.startswith("!")
-        if fnmatch.fnmatchcase(lowered, pattern.lstrip("!").lower()):
+        if _pattern_match(lowered, pattern.lstrip("!").lower()):
             if negated:
                 return False
             matched = True
