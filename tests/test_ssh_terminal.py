@@ -3,6 +3,7 @@
 import base64
 import os
 import shlex
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -10,6 +11,10 @@ import pytest
 
 from job_manager import ssh_terminal as terminal
 from job_manager.models import BACKEND_LOCAL, SCHEDULER_WINDOWS, HostProfile
+
+from .bash_support import find_bash
+
+BASH = find_bash()
 
 
 def host(**overrides):
@@ -59,6 +64,25 @@ def test_job_directory_is_a_single_quoted_shell_argument(directory):
     tokens = shlex.split(command)
     assert tokens[2] == directory
     assert tokens[3:] == ["&&", "exec", "${SHELL:-/bin/sh}", "-l"]
+
+
+@pytest.mark.skipif(BASH is None or os.name != "posix", reason="needs a POSIX bash")
+@pytest.mark.parametrize("relative", ["jobs/current", "jobs/my dir"])
+def test_a_leading_tilde_is_left_for_the_remote_shell_to_expand(tmp_path, relative):
+    # shlex.split reads '~/x' and ~/x alike, so only a shell can tell whether
+    # the tilde was quoted out of reach.
+    (tmp_path / relative).mkdir(parents=True)
+    command = terminal.ssh_arguments(host(), f"~/{relative}")[-1]
+    cd = command.split(" && ")[0]
+    result = subprocess.run(
+        [BASH, "-c", f"{cd} && pwd -P"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={**os.environ, "HOME": str(tmp_path)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str((tmp_path / relative).resolve())
 
 
 def test_windows_remote_directory_uses_interactive_encoded_powershell():
