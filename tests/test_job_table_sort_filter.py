@@ -297,7 +297,8 @@ class TestSortingTheTable(DialogTestCase):
         self.a.remote_job_id, self.b.remote_job_id, self.c.remote_job_id = "100", "20", "10.server"
         self.dialog.model.reload()
         self.dialog.proxy.sort(COLUMNS.index("Queue ID"), Qt.SortOrder.AscendingOrder)
-        self.assertEqual(self.names_in_order(), ["ccc", "aaa", "bbb"])
+        # 10.server, 20, 100: the suffix does not make a PBS id sort as text.
+        self.assertEqual(self.names_in_order(), ["bbb", "ccc", "aaa"])
 
 
 if __name__ == "__main__":

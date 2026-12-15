@@ -346,6 +346,11 @@ class JobStore:
                         valid = not isinstance(value, bool) and math.isfinite(number)
                     except (TypeError, ValueError, OverflowError):
                         valid = False
+                    if valid and isinstance(value, str):
+                        # "30" passed the check, then failed `limit_days <= 0`.
+                        is_int = isinstance(default, int) and number.is_integer()
+                        self.prefs[key] = int(number) if is_int else number
+                        continue
                 if not valid:
                     self.prefs[key] = default
         self.hosts = {}
@@ -479,14 +484,13 @@ class JobStore:
 
     def _resolve_interrupted(self) -> int:
         """Settle any job left mid-transfer by a previous session."""
-        if job_database.is_database(self.jobs_path):
-            from .instances import live_instances
+        from .instances import live_instances
 
-            # A second window opening the shared DB is not evidence that the
-            # process uploading/downloading crashed. Defer recovery while any
-            # other local tracker is still alive.
-            if live_instances(self.directory):
-                return 0
+        # A second window opening the shared list (a DB or a legacy JSON one)
+        # is not evidence that the process uploading/downloading crashed.
+        # Defer recovery while any other local tracker is still alive.
+        if live_instances(self.directory):
+            return 0
         stranded = [job for job in self.jobs.values() if resolve_interrupted(job)]
         for job in stranded:
             logging.info(
@@ -970,8 +974,15 @@ class JobStore:
         self._write_jobs(target, self._document(archived=True, when=when))
         return target
 
+    def _refuse_mid_transfer(self, action: str) -> None:
+        # A worker finishing after the list changed under it drops its result,
+        # and the next load of the old list settles its record as FAILED.
+        if any(job.state in INTERRUPTED_STATES for job in self.jobs.values()):
+            raise OSError(f"Wait for uploads and downloads to finish before {action}")
+
     def clear_jobs(self, when: Optional[float] = None) -> Tuple[str, int]:
         """Archive the list, then empty it. Returns (archive path, count)."""
+        self._refuse_mid_transfer("clearing the job list")
         count = len(self.jobs)
         archived = self.archive_jobs(when)
         self._forgotten.update(self.jobs)
@@ -1036,6 +1047,7 @@ class JobStore:
         Switches to it rather than merging, for this session only -- the next
         start returns to the default list. Pass an empty path to switch back.
         """
+        self._refuse_mid_transfer("switching the job list")
         target = os.path.abspath(os.path.expanduser(path)) if path else ""
         self.jobs_path = target or self.default_jobs_path
         # Never assumed: switching back to default must clear the flag too.
@@ -1057,7 +1069,7 @@ class JobStore:
             os.path.abspath(self.default_jobs_path)
         )
 
-    def export_jobs(self, path: str) -> str:
+    def export_jobs(self, path: str, as_csv: bool = False) -> str:
         """Save a portable SQLite/legacy JSON snapshot, or export CSV."""
         try:
             same_file = os.path.samefile(path, self.jobs_path)
@@ -1068,7 +1080,7 @@ class JobStore:
         if same_file:
             self.save_jobs()
             return path
-        if os.path.splitext(path)[1].lower() == ".csv":
+        if as_csv or os.path.splitext(path)[1].lower() == ".csv":
             self.export_jobs_csv(path)
         elif job_database.is_database(path):
             self._write_jobs(path, self._document(archived=False))
@@ -1093,12 +1105,12 @@ class JobStore:
             for job in self.job_list():
                 writer.writerow(
                     [
-                        job.id,
+                        csv_safe(job.id),
                         csv_safe(job.name),
                         csv_safe(job.host_name),
-                        job.scheduler,
+                        csv_safe(job.scheduler),
                         csv_safe(job.remote_job_id),
-                        job.state,
+                        csv_safe(job.state),
                         "" if job.rc is None else job.rc,
                         _stamp(job.submitted_at),
                         _stamp(job.started_at),

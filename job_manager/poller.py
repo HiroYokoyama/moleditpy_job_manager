@@ -330,9 +330,16 @@ class JobPoller(QObject):
             if job is not None and job.rc != code:
                 job.rc = code
                 recorded = True
+        host = self.store.hosts.get(host_id)
         for job_id, note in (notes or {}).items():
             job = self.store.jobs.get(job_id)
             if job is not None and job_id in live and job.note != note:
+                from .job_metadata import history_entry
+
+                # The worker's own history entry was on its copy, and is gone.
+                source = "Job Server" if host is not None and host.is_job_server else None
+                entry = history_entry("note", note=note, source=source)
+                job.note_history = [*(job.note_history or []), entry][-500:]
                 job.note = note
                 recorded = True
         for job_id, message in (errors or {}).items():

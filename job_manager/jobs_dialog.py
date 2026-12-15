@@ -154,8 +154,15 @@ def _note_history_lines(job) -> List[str]:
         if not isinstance(entry, dict):
             continue
         by = entry.get("by") or {}
-        who = "@".join(part for part in (by.get("user"), by.get("machine")) if part)
-        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(entry.get("at") or 0)))
+        if isinstance(by, dict):
+            who = "@".join(str(part) for part in (by.get("user"), by.get("machine")) if part)
+        else:
+            # The Job Server records who changed a note as a bare user name.
+            who = str(by)
+        try:
+            stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(entry.get("at") or 0)))
+        except (TypeError, ValueError, OverflowError, OSError):
+            stamp = "-"
         text = str(entry.get("note") or "(cleared)").replace("\n", " ")
         lines.append(f"{stamp} {who}: {text}".strip())
     return lines
@@ -672,7 +679,7 @@ class JobsDialog(QDialog):
         # make_independent() drops the Qt parent, so nothing else holds a window
         # that is not in exec(): it would vanish as soon as this returned.
         self._submit_windows.append(dialog)
-        dialog.finished.connect(lambda _result: self._submit_windows.remove(dialog))
+        dialog.finished.connect(lambda _result: self._forget_submit_window(dialog))
         if files or name or host_id or preset or remote_dir or handoff:
             dialog.prefill(
                 files=files,
@@ -851,7 +858,7 @@ class JobsDialog(QDialog):
         # queued behind it -- so ask outright rather than decide.
         box = QMessageBox(self)
         box.setWindowTitle("Cancel job")
-        host = self.store.hosts.get(job.host_id)
+        host = self.service.store.hosts.get(job.host_id)
         explanation = (
             "Cancel this one and let the rest run, or cancel the whole chain?"
             if host is not None and host.uses_remote_runner
@@ -1416,6 +1423,11 @@ class JobsDialog(QDialog):
         lines += ["", "--- script ---", job.command or "(not recorded)"]
         return "\n".join(lines)
 
+    def _forget_submit_window(self, dialog) -> None:
+        """Drop a closed submit window, however many times we are told."""
+        if dialog in self._submit_windows:
+            self._submit_windows.remove(dialog)
+
     def _remove_selected(self) -> None:
         job = self.selected_job()
         if job is None:
@@ -1455,7 +1467,9 @@ class JobsDialog(QDialog):
         if not os.path.splitext(path)[1]:
             path += LEGACY_JOB_EXTENSION if selected_filter == LEGACY_LIST_FILTER else extension
         try:
-            store.export_jobs(path)
+            # Chosen as a CSV report: a name like report.txt must not turn it
+            # into a JSON job list.
+            store.export_jobs(path, as_csv=extension == ".csv")
         except OSError as exc:
             QMessageBox.warning(self, "Export", f"Could not write {path}:\n{exc}")
             return
@@ -1671,8 +1685,12 @@ class JobsDialog(QDialog):
         if confirm != QMessageBox.StandardButton.Yes:
             self._append_message(f"Rebuilt list saved to {path}")
             return
+        try:
+            count = store.use_jobs_file(path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Rebuild from folder", f"{exc}\n\nIt is saved as {path}.")
+            return
         self._exit_archive()
-        count = store.use_jobs_file(path)
         self.service.jobs_changed.emit()
         self.service.poller.start()
         self._update_active_file()
@@ -1726,10 +1744,14 @@ class JobsDialog(QDialog):
         )
         if confirm != QMessageBox.StandardButton.Yes:
             return False
-        # Leave the read-only view first, or the table keeps showing the
-        # archive while tracking and saving have already moved on.
+        try:
+            count = store.use_jobs_file(path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Open job list", str(exc))
+            return False
+        # Leave the read-only view, or the table keeps showing the archive
+        # while tracking and saving have already moved on.
         self._exit_archive()
-        count = store.use_jobs_file(path)
         self.service.jobs_changed.emit()
         self.service.poller.start()
         self._update_active_file()
@@ -1739,8 +1761,12 @@ class JobsDialog(QDialog):
     def _use_default_job_list(self) -> None:
         """Back to the usual job list."""
         store = self.service.store
+        try:
+            store.use_jobs_file("")
+        except OSError as exc:
+            QMessageBox.warning(self, "Job Manager", str(exc))
+            return
         self._exit_archive()
-        store.use_jobs_file("")
         self.service.jobs_changed.emit()
         self.service.poller.start()
         self._update_active_file()
@@ -1814,7 +1840,11 @@ class JobsDialog(QDialog):
         )
         if confirm != QMessageBox.StandardButton.Yes:
             return
-        archived, count = store.clear_jobs()
+        try:
+            archived, count = store.clear_jobs()
+        except OSError as exc:
+            QMessageBox.warning(self, "Clear job list", str(exc))
+            return
         self.service.jobs_changed.emit()
         self._append_message(f"Cleared {count} job(s); archived to {archived}")
 
