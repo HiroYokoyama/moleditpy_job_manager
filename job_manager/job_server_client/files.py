@@ -4,6 +4,9 @@ import os
 import re
 import stat
 import tempfile
+import threading
+import time
+from collections import OrderedDict
 from pathlib import Path
 
 from .errors import reject
@@ -17,11 +20,20 @@ RESERVED = {
     "job.log",
     "payload.ps1",
     ".server_process",
+    # The server's record of the job (records.py): written by the server only.
+    ".moleditpy_server_job.json",
 }
 #: Reserved names an owner may still read from the job folder: the job's log and
 #: the script that ran it. Nothing may upload over them, but downloading them
 #: shows the owner nothing a command in their own job could not already print.
-READABLE = {"job.log", "moleditpy_run.sh", "moleditpy_run.ps1", "payload.ps1"}
+READABLE = {
+    "job.log",
+    "moleditpy_run.sh",
+    "moleditpy_run.ps1",
+    "payload.ps1",
+    # The job's own record, so it travels with the results it describes.
+    ".moleditpy_server_job.json",
+}
 DEVICES = re.compile(r"^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)", re.I)
 
 
@@ -135,6 +147,54 @@ def sha256(path, stop=None):
     return digest.hexdigest()
 
 
+def stream_sha256(stream, size):
+    """SHA-256 of the first ``size`` bytes of an open file, read through it.
+
+    Hashing what the descriptor holds up to one fstat size keeps the digest
+    and the length sent with it from one snapshot of a file still growing.
+    """
+    digest = hashlib.sha256()
+    stream.seek(0)
+    remaining = size
+    while remaining and (chunk := stream.read(min(1024 * 1024, remaining))):
+        digest.update(chunk)
+        remaining -= len(chunk)
+    return digest.hexdigest()
+
+
+class DigestCache:
+    """Download digests, reused while a file's identity, size and times are unchanged.
+
+    File times are coarse, so a rewrite within the same tick as the stat can
+    leave them unchanged; a digest is only kept for a file last changed well
+    before it was hashed, which any later write would then visibly move.
+    Only a resume reuses one: a whole download hashes afresh, so a client
+    whose resume failed verification recovers by starting from zero.
+    """
+
+    SETTLED_NS = 2_000_000_000
+
+    def __init__(self, limit=256):
+        self.limit = limit
+        self.entries = OrderedDict()
+        self.lock = threading.Lock()
+
+    def digest(self, stream, info, reuse=True):
+        key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        with self.lock:
+            if reuse and key in self.entries:
+                self.entries.move_to_end(key)
+                return self.entries[key]
+        started = time.time_ns()
+        digest = stream_sha256(stream, info.st_size)
+        if started - max(info.st_mtime_ns, info.st_ctime_ns) > self.SETTLED_NS:
+            with self.lock:
+                self.entries[key] = digest
+                while len(self.entries) > self.limit:
+                    self.entries.popitem(last=False)
+        return digest
+
+
 def disk_usage(root):
     """Total size of the regular files under a folder, in bytes.
 
@@ -186,10 +246,7 @@ def listing(root):
     """A folder's files as path and size only, from a stat-only walk that
     never reads a file: for views that show the list first and fill the
     digests in once they are recorded."""
-    return [
-        {"path": relative, "size": info.st_size}
-        for relative, _path, info in _listed(root)
-    ]
+    return [{"path": relative, "size": info.st_size} for relative, _path, info in _listed(root)]
 
 
 def manifest_stamp(root):

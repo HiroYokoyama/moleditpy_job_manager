@@ -6,6 +6,77 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.22.5 — 2026-12-15
+
+- **Wrong results:** with a chain or slot limit in force, a job relaying
+  files from a source that was still running could start before the source
+  finished, because only the chain predecessor was waited for. It then read
+  the source's files half written. The submission now joins the source's
+  lane or waits on it directly, and refuses when it can do neither.
+  Affected: versions before 3.22.5. Redo: rerun relayed jobs whose source
+  was still running when they started.
+- **Wrong results:** a GAMESS input with `MWORDS` was booked as the memory
+  of the whole job, though `MWORDS` is per compute process, so a
+  multi-process run asked the scheduler for a fraction of what it used.
+  GAMESS inputs are no longer read for memory; the preset's figure applies.
+  Psi4's `KiB`/`MiB`/`GiB`/`TiB` units are now understood. Affected:
+  versions before 3.22.5. Redo: check the memory of GAMESS jobs submitted
+  without a preset figure.
+- A template's fetch patterns were never applied to the submission window.
+- macOS: the OpenSSH ControlPath is kept inside the Unix socket length
+  limit. Before, a user@host:port of about 28 characters or more made every
+  connection, submission, poll and transfer fail with "ControlPath too long".
+- Cancelling a job that other jobs wait on no longer raises AttributeError
+  in the job monitor.
+- A shared host file (`.pmejhst`) can no longer run commands on the
+  importing computer: ssh options that run or load something locally and a
+  jump host starting with "-" are refused, and a host with login commands or
+  a local or WSL backend is listed for confirmation and imported switched
+  off.
+- Helper queues: a job in done/ with no exit code is reported LOST instead
+  of staying RUNNING for ever; a second helper is never started while the
+  first is still writing its lock; cancelling the middle of a chain releases
+  the jobs kept behind it first, by marker, so they neither fail nor run
+  twice; Cancel no longer kills a process that reused an ended job's pid.
+- Windows hosts: file sweeps are split so a command never exceeds cmd.exe's
+  8191-character limit (polling stopped for good once about ten jobs had
+  ended); PowerShell writes UTF-8 for every command, scripts are uploaded
+  with a byte order mark, every write and removal uses `-LiteralPath`,
+  typographic single quotes are doubled, a command stops when its directory
+  cannot be entered, and a file whose name starts with a dash can be
+  relayed.
+- The web monitor is published on its own tailnet HTTPS port (the same
+  number as its local port, 8770 by default) instead of 443, where a Job
+  Server on the same machine is published, and Unpublish withdraws only
+  that port. Whether it is published is read from Tailscale when the dialog
+  opens.
+- Switching to another job list, rebuilding it or clearing it is refused
+  while an upload or download runs, instead of losing the transfer's record.
+- known_hosts patterns match the way ssh does (`[myhost]:2222`), and a host
+  behind a jump host is sent to a terminal to accept its key.
+- Job Server: a download on a file system without hard links no longer
+  stops, a `.pmejdb` on a UNC share or a file system without hard links
+  opens, an invalid server URL no longer traps the Hosts dialog, holding a
+  job the server already deleted says so, and the bundled client is
+  refreshed from Job Server 1.10.3 so a file a running job is still writing
+  can be downloaded.
+- Local API: transport errors are reported as API errors, an `api.json`
+  left by a dead process is no longer trusted, and a bridge timeout no
+  longer answers 503 while the call goes on.
+- Text and tail windows keep a file's encoding, save through a symbolic link
+  without replacing it, and pick the file whose full path matches. CSV
+  export guards against formula injection and a `.csv` name writes CSV.
+- Smaller fixes: queue ID sorting, queue position and COMPLETING counted as
+  running, numeric preferences saved as strings, note history entries,
+  duplicate template names, folder scans with a malformed record, the
+  Hosts dialog asking before Add drops unsaved edits, the Host Monitor
+  history across a card rebuild, the uptime load average in the C locale,
+  wsl.exe messages in any encoding, an SSH login failure that mentions
+  known_hosts, the tray menu, and Web Monitor settings after a failed
+  autostart.
+- Tests no longer touch the real home directory, and many that could pass
+  without checking their claim now fail when they miss it.
+
 ## 3.22.4 — 2026-12-14
 
 - Starting MoleditPy while a standalone Job Manager monitor is running now
