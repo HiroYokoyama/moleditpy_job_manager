@@ -21,6 +21,7 @@ from job_manager.remote_runner_ps import _join
 
 from job_manager.remote_runner import (
     CORES_NAME,
+    MEMORY_NAME,
     VERSION_NAME,
     PAUSED_NAME,
     SLOTS_NAME,
@@ -76,6 +77,11 @@ class RunnerHarness(unittest.TestCase):
         self.script_path = os.path.join(self.dir, RUNNER_SCRIPT_NAME)
         self._write(self.script_path, build_runner_script(self.dir, poll_seconds=POLL))
         self.processes = []
+        # A fixed budget, as in the bash harness, so the runner never asks
+        # CIM for the machine's cores and memory on each dispatch pass. Tests
+        # about budgets set their own.
+        self.set_limit(CORES_NAME, 4)
+        self.set_limit(MEMORY_NAME, 0)
 
     def _cleanup(self):
         for process in self.processes:
