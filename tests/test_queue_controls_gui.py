@@ -509,7 +509,10 @@ class TestTheWizardReadsTheInput(DialogTestCase):
 
 
 class TestTheWizardRemembersTheLastSubmission(DialogTestCase):
-    """Site settings come back; what the molecule decides does not."""
+    """The host comes back; the last submission's fields do not.
+
+    Restoring the fields was tried and taken out (see SubmitDialog._remember).
+    """
 
     def dialog(self):
         from job_manager.submit_dialog import SubmitDialog
@@ -518,7 +521,7 @@ class TestTheWizardRemembersTheLastSubmission(DialogTestCase):
         self.addCleanup(dialog.deleteLater)
         return dialog
 
-    def submit_once(self, **fields):
+    def submit_once(self, host=None, **fields):
         dialog = self.dialog()
         dialog.txt_walltime.setText(fields.get("walltime", "99:00:00"))
         dialog.txt_queue.setText(fields.get("queue", "debug"))
@@ -527,10 +530,10 @@ class TestTheWizardRemembersTheLastSubmission(DialogTestCase):
         dialog.txt_command.setText("orca {input} > {stem}.out")
         dialog.chk_auto_download.setChecked(False)
         dialog.spin_cpus.setValue(12)
-        dialog._remember(self.host, dialog.collect_preset())
+        dialog._remember(host or self.host, dialog.collect_preset())
         return dialog
 
-    def test_the_site_settings_come_back(self):
+    def test_the_fields_of_the_last_submission_do_not_come_back(self):
         self.submit_once()
 
         again = self.dialog()
@@ -552,7 +555,7 @@ class TestTheWizardRemembersTheLastSubmission(DialogTestCase):
         self.assertEqual(again.spin_cpus.value(), 1)
         self.assertEqual(again.txt_memory.text(), "")
 
-    def test_with_the_scan_off_the_numbers_come_back_too(self):
+    def test_with_the_scan_off_the_cores_do_not_come_back_either(self):
         self.store.set_pref("scan_resources", False)
         self.submit_once()
 
@@ -574,17 +577,19 @@ class TestTheWizardRemembersTheLastSubmission(DialogTestCase):
         again.cmb_preset.setCurrentIndex(again.cmb_preset.findData(preset.id))
         self.assertEqual(again.txt_walltime.text(), "01:00:00")
 
-    def test_nothing_is_remembered_for_a_different_host(self):
+    def test_the_next_submission_opens_on_the_last_host(self):
         from job_manager.models import HostProfile
 
-        self.submit_once()
         other = HostProfile(id="other", name="second", hostname="b.example.org")
         self.store.add_host(other)
+        # Both ways round, so neither can pass by being listed first.
+        for host in (other, self.host, other):
+            with self.subTest(host=host.id):
+                self.submit_once(host=host)
 
-        again = self.dialog()
-        again.cmb_host.setCurrentIndex(again.cmb_host.findData("other"))
+                again = self.dialog()
 
-        self.assertNotEqual(again.txt_walltime.text(), "99:00:00")
+                self.assertEqual(again.cmb_host.currentData(), host.id)
 
 
 class TestSubmittingTheSameInputTwice(DialogTestCase):
