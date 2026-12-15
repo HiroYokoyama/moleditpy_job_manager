@@ -37,6 +37,22 @@ SUPPORTS_MULTIPLEXING = os.name != "nt"
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
+# %C is a fixed-length hash of user, host and port. The literal %r@%h:%p under
+# macOS's long per-user temp dir passed the 104-byte unix socket limit, and
+# every ssh and scp then failed with "ControlPath too long".
+_CONTROL_NAME = "cm-%C"
+_MAX_CONTROL_BASE = 40
+
+
+def _make_control_dir() -> str:
+    base = tempfile.gettempdir()
+    if len(base) > _MAX_CONTROL_BASE and os.path.isdir("/tmp"):
+        try:
+            return tempfile.mkdtemp(prefix="mpjssh_", dir="/tmp")
+        except OSError:
+            logging.debug("Job Manager: no control directory under /tmp", exc_info=True)
+    return tempfile.mkdtemp(prefix="mpjssh_")
+
 
 class OpenSSHTransport(Transport):
     """Runs one ``ssh``/``scp`` process per operation."""
@@ -54,8 +70,8 @@ class OpenSSHTransport(Transport):
         if not SUPPORTS_MULTIPLEXING:
             return None
         if self._control_dir is None:
-            self._control_dir = tempfile.mkdtemp(prefix="moleditpy_ssh_")
-        return os.path.join(self._control_dir, "cm-%r@%h:%p")
+            self._control_dir = _make_control_dir()
+        return os.path.join(self._control_dir, _CONTROL_NAME)
 
     def _common_options(self) -> List[str]:
         host = self.host
@@ -233,7 +249,7 @@ class OpenSSHTransport(Transport):
         # so a second close (or a close of a transport that never ran anything)
         # made a temp dir and spawned an ssh only to tear both down again.
         if self._control_dir is not None:
-            control_path = os.path.join(self._control_dir, "cm-%r@%h:%p")
+            control_path = os.path.join(self._control_dir, _CONTROL_NAME)
             try:
                 subprocess.run(
                     [
