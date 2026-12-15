@@ -227,10 +227,24 @@ class TestTheStandaloneLaunch(unittest.TestCase):
     def test_the_host_monitor_flag_still_opens_the_host_monitor(self):
         from job_manager.host_monitor import HostMonitorDialog
 
-        captured = self.run_main(["job_manager", "--host-monitor"], lambda service: None)
-        self.assertEqual(captured["rc"], 0)
-        self.assertIsNotNone(captured["service"])
-        del HostMonitorDialog
+        def shown(argv):
+            seen = []
+
+            def during(_service):
+                seen.extend(
+                    window
+                    for window in QApplication.topLevelWidgets()
+                    if isinstance(window, HostMonitorDialog) and window.isVisible()
+                )
+
+            captured = self.run_main(argv, during)
+            self.assertEqual(captured["rc"], 0)
+            self.assertIsNotNone(captured["service"])
+            return seen
+
+        self.assertTrue(shown(["job_manager", "--host-monitor"]))
+        # And not merely because a Host Monitor opens whatever the flag says.
+        self.assertFalse(shown(["job_manager"]))
 
 
 if __name__ == "__main__":
