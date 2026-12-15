@@ -438,14 +438,19 @@ class TestTheMonitorLetsGoOfTheService(TrackingTestCase):
         self.assertEqual(dialog._connections, [])
 
     def test_a_dismissed_window_stops_reacting_to_the_service(self):
-        dialog = self._dialog()
-        dialog.reject()
-        opened = []
-        dialog._on_results_ready = lambda *args: opened.append(args)
+        from job_manager.jobs_dialog import JobsDialog
 
-        dialog.service.results_ready.emit("job", ["/tmp/x.out"])
+        # Patched on the class before the dialog connects: replacing the
+        # attribute afterwards leaves Qt holding the original bound method.
+        with patch.object(JobsDialog, "_on_results_ready") as opened:
+            dialog = self._dialog()
+            dialog.service.auto_results_ready.emit("job", ["/tmp/x.out"])
+            self.assertEqual(opened.call_count, 1)
 
-        self.assertEqual(opened, [])
+            dialog.reject()
+            dialog.service.auto_results_ready.emit("job", ["/tmp/x.out"])
+
+        self.assertEqual(opened.call_count, 1)
 
 
 class TestStrandedChainIsAnnounced(TrackingTestCase):
