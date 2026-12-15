@@ -29,6 +29,7 @@ See docs/API.md for every field and every route.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -49,10 +50,12 @@ TOKEN_ENV = "MOLEDITPY_JOB_API_TOKEN"
 ENDPOINT_FILENAME = "api.json"
 TOKEN_FILENAME = "api_token"
 
-DEFAULT_TIMEOUT = 130.0
-#: The server holds a fetch by path for up to 1800 s; a little longer here, so
-#: the server's own answer arrives rather than this side giving up first.
-DOWNLOAD_TIMEOUT = 1810.0
+#: Longer than the server's worst case, so its own answer arrives rather than
+#: this side giving up first: up to 30 s for the GUI thread to take a request,
+#: then up to 120 s for a host to answer.
+DEFAULT_TIMEOUT = 160.0
+#: The server holds a fetch by path for up to 1800 s, after the same 30 s.
+DOWNLOAD_TIMEOUT = 1840.0
 #: Terminal states, repeated here rather than imported: this file is meant to
 #: be copyable, and a client that has to import the plugin to know a job has
 #: finished is not.
@@ -103,6 +106,14 @@ def discover(directory: str = "") -> Dict[str, Any]:
     url = str(data.get("url") or "")
     if not url:
         raise JobApiError(f"{path} names no url")
+    pid = data.get("pid")
+    if isinstance(pid, int) and not isinstance(pid, bool) and not _process_exists(pid):
+        # Left by a crash: whatever listens on that port now is not Job
+        # Manager, and must not be sent the token.
+        raise JobApiError(
+            f"The Job Manager API is not running: {path} was left by a process "
+            f"that has exited. Start MoleditPy (or the standalone Job Manager) again."
+        )
     # The token goes to whatever this file names, so what it names is checked.
     # The server only ever writes a loopback url -- the bind address is not
     # configurable -- so anything else means the file is not the one the server
@@ -115,6 +126,22 @@ def discover(directory: str = "") -> Dict[str, Any]:
             f"MoleditPy write it again."
         )
     return data
+
+
+def _process_exists(pid: int) -> bool:
+    """False only when no process with ``pid`` exists; unknown counts as running."""
+    if pid <= 0:
+        return False
+    if os.name != "posix":
+        # os.kill on Windows terminates the process rather than probing it.
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 class JobManagerClient:
@@ -168,6 +195,13 @@ class JobManagerClient:
             raise JobApiError(
                 f"Could not reach the Job Manager API at {self.url}: {exc.reason}. "
                 f"Is Job Manager still running?"
+            ) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            # A timeout or a dropped connection while waiting for the answer is
+            # not wrapped in URLError by urllib.
+            raise JobApiError(
+                f"No answer from the Job Manager API at {self.url}: "
+                f"{exc or type(exc).__name__}. Is Job Manager still running?"
             ) from exc
 
     @staticmethod

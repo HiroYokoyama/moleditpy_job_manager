@@ -526,7 +526,8 @@ class TestTheToken(unittest.TestCase):
         path = api_core.write_endpoint_file(self.directory, port, "t")
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
-        data["pid"] = os.getpid() + 1
+        # A process that is certainly running: a dead pid is a stale file.
+        data["pid"] = os.getppid()
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(data, handle)
 

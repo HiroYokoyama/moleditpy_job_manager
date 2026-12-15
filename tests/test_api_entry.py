@@ -130,7 +130,7 @@ class TestAnotherInstanceAlreadyServes(ApiEntryTestCase):
         listener.listen(1)
         port = listener.getsockname()[1]
         with open(os.path.join(self.tmp, "api.json"), "w", encoding="utf-8") as handle:
-            json.dump({"port": port, "pid": os.getpid() + 1, "token": "theirs"}, handle)
+            json.dump({"port": port, "pid": os.getppid(), "token": "theirs"}, handle)
         return port
 
     def test_start_defers_and_leaves_their_endpoint_file_alone(self):
@@ -168,7 +168,7 @@ class TestAnotherInstanceAlreadyServes(ApiEntryTestCase):
         listener.listen(16)
         port = listener.getsockname()[1]
         with open(os.path.join(self.tmp, "api.json"), "w", encoding="utf-8") as handle:
-            json.dump({"port": port, "pid": os.getpid() + 1, "token": "theirs"}, handle)
+            json.dump({"port": port, "pid": os.getppid(), "token": "theirs"}, handle)
         job_manager.initialize(self.context)
         self.assertEqual(job_manager.api_external_port(), port)
         return listener
@@ -489,7 +489,7 @@ class TestHostStyleReload(ApiEntryTestCase):
             other.listen(1)
             port = other.getsockname()[1]
             with open(os.path.join(self.tmp, "api.json"), "w", encoding="utf-8") as handle:
-                json.dump({"port": port, "pid": os.getpid() + 1}, handle)
+                json.dump({"port": port, "pid": os.getppid()}, handle)
             second = self.load_copy("jm_reload_f")
             second.initialize(context)
             self.assertEqual(second.start_api(0), port)
