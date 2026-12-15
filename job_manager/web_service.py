@@ -92,9 +92,16 @@ class WebService(QObject):
             return True
         # Read from disk, not minted here: a link saved on a phone has to keep
         # working across restarts.
-        self.server = WebMonitorServer(
-            ensure_web_token(self.service.store.directory), on_request=self._requested.emit
-        )
+        try:
+            token = ensure_web_token(self.service.store.directory)
+        except OSError as exc:
+            # A data directory that cannot be written: said here, where both
+            # the Settings switch and this window's button can show it.
+            self.error = f"Could not write the access token: {exc}"
+            logging.warning("Job Manager: web monitor token could not be written: %s", exc)
+            self.changed.emit()
+            return False
+        self.server = WebMonitorServer(token, on_request=self._requested.emit)
         self.service.store.set_pref("host_monitor_web", True)
         if wait_for_port:
             self._wait_until = time.monotonic() + PORT_WAIT_SECONDS

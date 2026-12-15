@@ -10,6 +10,7 @@ network is the user's decision, not something to do on their behalf.
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from PySide6.QtWidgets import (
@@ -247,7 +248,11 @@ class WebMonitorDialog(QDialog):
         )
         if confirm != QMessageBox.StandardButton.Yes:
             return
-        self.web.renew_token()
+        try:
+            self.web.renew_token()
+        except OSError as exc:
+            logging.warning("Job Manager: renewing the web monitor token failed: %s", exc)
+            QMessageBox.warning(self, "New link", f"Could not write the new token: {exc}")
         self._refresh()
 
     def _refresh(self) -> None:
