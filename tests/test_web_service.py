@@ -198,10 +198,6 @@ class TestTheSnapshot(WebTestCase):
         self.assertGreater(served["load_fraction"], 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheLoadDetail(WebTestCase):
     def entry_for(self, stats):
         with patch.object(self.web.sampler, "latest", return_value=stats):
@@ -229,3 +225,7 @@ class TestTheLoadDetail(WebTestCase):
         self.assertIsNone(self.entry_for(HostStats(load=(1.0,), threads=4))["gpu_fraction"])
         self.store.set_pref("host_monitor_gpus", False)
         self.assertIsNone(self.entry_for(stats)["gpu_fraction"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -56,7 +56,10 @@ class TestTheSubmitDialogsBatchCheckbox(DialogTestCase):
 
     def test_hidden_with_one_file(self):
         dialog = self.dialog()
+        # Shown first: every child of a window never shown is invisible.
+        dialog.show()
         dialog.add_files([self.make_input("a.inp")])
+        self.assertTrue(dialog.isVisible())
         self.assertFalse(dialog.chk_batch.isVisible())
 
     def test_shown_with_several_files(self):
@@ -328,15 +331,15 @@ class TestTheMonitorsDropHandler(DialogTestCase):
         path = os.path.join(self.tmp, "rebuilt.pmejbs")
         self.store.write_job_list(path, [], reconstructed=True)
         self.store.use_jobs_file(path)
-        opened = MagicMock()
-        with __import__("unittest.mock", fromlist=["patch"]).patch(
-            "job_manager.jobs_dialog.QMessageBox.information"
-        ) as told:
-            dialog.open_submit_dialog(
-                files=[self.make_input("a.inp"), self.make_input("b.inp")], batch=True
-            )
+        with patch("job_manager.jobs_dialog.QMessageBox.information") as told:
+            with patch("job_manager.submit_dialog.SubmitDialog") as opened:
+                result = dialog.open_submit_dialog(
+                    files=[self.make_input("a.inp"), self.make_input("b.inp")], batch=True
+                )
         told.assert_called_once()
         opened.assert_not_called()
+        self.assertIsNone(result)
+        self.assertEqual(self.store.job_list(), [])
 
 
 class TestPrimaryFirst(unittest.TestCase):

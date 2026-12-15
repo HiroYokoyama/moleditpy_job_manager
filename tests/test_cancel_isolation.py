@@ -59,7 +59,15 @@ class TestCancelKillsOnlyItsOwnJob(unittest.TestCase):
         self.addCleanup(self._kill_leftovers)
 
     def _kill_leftovers(self):
+        # The wrapper's own pid is not enough: its payload sleep outlived it.
         for pid in self.pids:
+            try:
+                if os.getpgid(pid) == pid:
+                    os.killpg(pid, 9)
+                    continue
+            except OSError:
+                continue
+            subprocess.run(["pkill", "-KILL", "-P", str(pid)], capture_output=True, timeout=10)
             try:
                 os.kill(pid, 9)
             except OSError:

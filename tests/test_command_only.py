@@ -408,10 +408,6 @@ class TestTwoRealScriptsInOneDirectory(unittest.TestCase):
         self.assertEqual(self.read(workdir, f"{SENTINEL_NAME}_cccc"), "0")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheHostEnvironmentReachesTheScript(unittest.TestCase):
     """The login files, in the script rather than only around the submission.
 
@@ -470,3 +466,7 @@ class TestTheHostEnvironmentReachesTheScript(unittest.TestCase):
 
         host = make_host(load_profile=True, scheduler=SCHEDULER_WINDOWS)
         self.assertEqual(host.environment_commands(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -605,10 +605,6 @@ class TestThePreferences(unittest.TestCase):
         self.assertEqual(store.DEFAULT_PREFS["api_port"], api_core.DEFAULT_PORT)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheTokenIsSafeOnACommandLine(unittest.TestCase):
     """The shipped CLI takes --token, so the secret has to survive argparse.
 
@@ -646,3 +642,7 @@ class TestTheTokenIsSafeOnACommandLine(unittest.TestCase):
         for _ in range(2000):
             parsed = parser.parse_args(["--token", api_core.new_token(32), "ping"])
             self.assertTrue(parsed.token)
+
+
+if __name__ == "__main__":
+    unittest.main()

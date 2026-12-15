@@ -1,6 +1,7 @@
 """JobService: submit, state transitions, auto-download, cancel, teardown."""
 
 import os
+import shutil
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -29,6 +30,7 @@ from .test_poller import SyncPool  # noqa: E402
 class ServiceTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="service_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = JobStore(self.tmp)
         self.store.set_pref("download_root", os.path.join(self.tmp, "downloads"))
         self.host = make_host()
@@ -173,9 +175,19 @@ class TestSubmit(ServiceTestCase):
 
     def test_uploading_state_is_visible_before_completion(self):
         # Nothing runs inline in the real pool, so the record starts UPLOADING.
-        from job_manager.models import Job
+        held = []
+        self.addCleanup(setattr, self.service, "pool", self.service.pool)
+        self.service.pool = MagicMock(_job_manager_stopping=False)
+        self.service.pool.start.side_effect = held.append
+        job = self.submit()
 
-        self.assertEqual(Job(state=STATE_UPLOADING).state, STATE_UPLOADING)
+        self.assertEqual(job.state, STATE_UPLOADING)
+        self.assertEqual(self.store.jobs[job.id].state, STATE_UPLOADING)
+        self.assertEqual(self.transport.commands, [])
+
+        [task] = held
+        task.run_sync()
+        self.assertEqual(self.store.jobs[job.id].state, STATE_SUBMITTED)
 
     def test_preset_auto_download_flag_is_honoured(self):
         job = self.submit(preset=make_preset(auto_download=False))
@@ -460,10 +472,6 @@ class TestHousekeeping(ServiceTestCase):
         self.service.shutdown()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestJobServerRouting(ServiceTestCase):
     """A Job Server host reads through its backend, never an SSH transport."""
 
@@ -504,3 +512,7 @@ class TestJobServerRouting(ServiceTestCase):
         self.service.tail_file(self.job, "job.out", 20, on_done=received.append)
         self.backend.tail_file.assert_called_once_with(self.job, "job.out", 20)
         self.assertEqual(received, ["last lines\n"])
+
+
+if __name__ == "__main__":
+    unittest.main()

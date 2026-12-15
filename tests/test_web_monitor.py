@@ -252,10 +252,6 @@ class TestWhatTheDialogShows(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestRunningTheTailscaleCommand(unittest.TestCase):
     """The Run button's half: what is executed, and what a failure reports.
 
@@ -889,3 +885,7 @@ class TestTheIconReachesEveryBrowser(ServerTestCase):
 
         for b64 in (web_monitor.FAVICON_PNG_B64, web_monitor.TOUCH_ICON_PNG_B64):
             self.assertTrue(base64.b64decode(b64).startswith(b"\x89PNG\r\n\x1a\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

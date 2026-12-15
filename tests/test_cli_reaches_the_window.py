@@ -34,7 +34,12 @@ class TestTheWindowSeesACommandLineSubmission(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="jm_cli_window_")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = JobStore(self.tmp)
-        self.store.add_host(HostProfile(name="mybox", backend="local"))
+        # Not the default ~/moleditpy_jobs: the job really runs, through a
+        # real helper runner, in whatever directory this names.
+        self.remote_root = os.path.join(self.tmp, "remote")
+        self.store.add_host(
+            HostProfile(name="mybox", backend="local", remote_root=self.remote_root)
+        )
         self.service = JobService(store=self.store)
         self.addCleanup(self.service.shutdown)
         self.server = JobApiServer(self.service)
@@ -78,3 +83,11 @@ class TestTheWindowSeesACommandLineSubmission(unittest.TestCase):
         model = self.monitor.model
         shown = [str(model.index(0, column).data()) for column in range(model.columnCount())]
         self.assertIn("from-the-command-line", shown)
+        deadline = time.time() + 15
+        while time.time() < deadline and not self.store.job_list()[0].remote_dir:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        root = self.remote_root.replace("\\", "/")
+        self.assertTrue(
+            self.store.job_list()[0].remote_dir.replace("\\", "/").startswith(root + "/")
+        )

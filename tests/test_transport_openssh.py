@@ -241,10 +241,6 @@ class TestFactory(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestProtocolSpecificPaths(unittest.TestCase):
     def test_legacy_download_quotes_parents_without_quoting_the_basename(self):
         import shlex
@@ -313,3 +309,7 @@ class TestCloseWhenTheMasterCannotBeReached(unittest.TestCase):
                 transport.close()
         self.assertIsNone(transport._control_dir)
         self.assertFalse(os.path.isdir(control))
+
+
+if __name__ == "__main__":
+    unittest.main()

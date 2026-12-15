@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -204,8 +205,10 @@ class TestHostsDialogShareUI(unittest.TestCase):
 
         _ensure_app()
         self.tmp = tempfile.mkdtemp(prefix="jm_host_share_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = JobStore(self.tmp)
         self.service = JobService(self.store)
+        self.addCleanup(self.service.shutdown)
         self.host = self.store.add_host(
             HostProfile(
                 name="TSUBAME 4.0",

@@ -84,9 +84,13 @@ def test_text_dialog_auto_refresh(qapp):
     dlg.chk_auto_refresh.setChecked(False)
     assert not dlg._timer.isActive()
 
-    # Toggle checked again -> timer starts and refresh is called
+    # Toggle checked again -> timer starts, and each tick refreshes
     dlg.chk_auto_refresh.setChecked(True)
     assert dlg._timer.isActive()
+    assert refresh_called == []
+    dlg.show()
+    dlg._timer.timeout.emit()
+    assert refresh_called == [True]
 
     # Changing interval updates timer interval
     dlg.spin_interval.setValue(10)

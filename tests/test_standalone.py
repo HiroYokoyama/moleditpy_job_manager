@@ -208,6 +208,7 @@ class TestAnsweringOtherLaunches(StandaloneTestCase):
     def test_a_show_request_opens_the_monitor(self):
         tray = self.standalone()
         tray.start()
+        self.assertEqual(tray.beacon.handlers[instances.ACTION_SHOW_MONITOR], tray.open_monitor)
         instances.send_request(self.dir, os.getpid(), instances.ACTION_SHOW_MONITOR)
         with patch.object(tray, "open_monitor") as monitor:
             tray.beacon.handlers[instances.ACTION_SHOW_MONITOR] = monitor

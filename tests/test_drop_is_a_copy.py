@@ -88,5 +88,11 @@ class TestDropsAreCopies(DialogTestCase):
                 event = self.drop(path, actions=Qt.DropAction.MoveAction)
                 with patch.object(window, "open_submit_dialog", create=True) as opened:
                     window.dropEvent(event)
+                    # The monitor would open the wizard after the drop returns.
+                    QCoreApplication.processEvents()
                 self.assertFalse(event.isAccepted())
-                opened.assert_not_called()
+                if isinstance(window, SubmitDialog):
+                    # The wizard takes a drop into its own file list instead.
+                    self.assertEqual(window.selected_files(), [])
+                else:
+                    opened.assert_not_called()
