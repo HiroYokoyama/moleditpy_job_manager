@@ -95,6 +95,9 @@ class OpenSSHTransport(Transport):
         if host.key_path:
             opts += ["-i", host.key_path, "-o", "IdentitiesOnly=yes"]
         if host.jump_host:
+            if host.jump_host.strip().startswith("-"):
+                # Read as an option the same way as a destination: see _target.
+                raise TransportError(f"Not a valid jump host: {host.jump_host!r}")
             opts += ["-J", host.jump_host]
         for option in host.ssh_options or []:
             option = option.strip()

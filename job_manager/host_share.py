@@ -76,6 +76,22 @@ FIELD_LABELS: Dict[str, str] = {
     "fetch_globs": "Fetch patterns",
 }
 
+#: ssh options that run a command, or load code, on *this* machine. A shared
+#: file is written by someone else, and these took effect at the first
+#: connection test or Host Monitor sample after an import, with nothing shown.
+LOCAL_EXEC_SSH_OPTIONS = frozenset(
+    {
+        "include",
+        "knownhostscommand",
+        "localcommand",
+        "match",
+        "permitlocalcommand",
+        "pkcs11provider",
+        "proxycommand",
+        "securitykeyprovider",
+    }
+)
+
 #: Matches ``{{ASK}}``, ``{{ASK:Label}}``, and ``{{ASK:Label|default}}``.
 #: Double braces avoid colliding with shell ``$VAR`` and command ``{input}``.
 ASK_RE = re.compile(r"\{\{ASK(?::([^}|]+?)(?:\|([^}]*))?)?\}\}")
@@ -305,6 +321,40 @@ def load_host_bundle(text: str) -> Dict[str, Any]:
     return data
 
 
+def _ssh_option_key(option: str) -> Tuple[str, str]:
+    parts = re.split(r"\s*=\s*|\s+", (option or "").strip(), maxsplit=1)
+    return parts[0].casefold(), (parts[1] if len(parts) > 1 else "").strip()
+
+
+def check_shared_host(host: HostProfile) -> None:
+    """Refuse settings a shared file could use to run a command on this machine."""
+    for option in host.ssh_options or []:
+        key, value = _ssh_option_key(option)
+        if key in LOCAL_EXEC_SSH_OPTIONS:
+            raise ValueError(
+                f"The SSH option {option.strip()!r} runs a command on this computer and is "
+                "not accepted from a shared host file. Put it in your own ~/.ssh/config "
+                "if you trust it."
+            )
+        if key == "proxyjump" and value.startswith("-"):
+            raise ValueError(f"Not a valid jump host: {value!r}")
+    if (host.jump_host or "").strip().startswith("-"):
+        raise ValueError(f"Not a valid jump host: {host.jump_host!r}")
+
+
+def commands_to_review(host: HostProfile) -> List[str]:
+    """What an imported host would run without a submission, for the user to confirm."""
+    lines: List[str] = []
+    if host.is_local:
+        lines.append(f"Runs its commands on this computer (backend: {host.backend}).")
+    lines += [
+        f"Runs before every command: {command.strip()}"
+        for command in host.login_commands or []
+        if command and command.strip()
+    ]
+    return lines
+
+
 def resolve_host_bundle(
     bundle: Mapping[str, Any],
     answers: Mapping[str, str] = (),
@@ -320,6 +370,11 @@ def resolve_host_bundle(
     resolved_host["id"] = new_id()
     resolved_host["name"] = unique_host_name(str(resolved_host.get("name") or ""), existing_names)
     host = HostProfile.from_dict(resolved_host)
+    check_shared_host(host)
+    if commands_to_review(host):
+        # Imported switched off, so the Host Monitor's next sample does not run
+        # them before the user has looked at the profile.
+        host.enabled = False
 
     raw_presets = bundle.get("presets") or []
     default_preset_name = str(bundle.get("default_preset") or "").strip()

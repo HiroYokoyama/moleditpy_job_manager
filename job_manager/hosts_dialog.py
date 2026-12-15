@@ -38,6 +38,7 @@ from .host_share import (
     HOST_FILE_EXTENSION,
     HOST_FILE_FILTER,
     collect_prompts,
+    commands_to_review,
     dump_host_bundle,
     export_host_bundle,
     load_host_bundle,
@@ -833,6 +834,20 @@ class HostsDialog(QDialog):
         except ValueError as exc:
             QMessageBox.warning(self, "Import host profile", f"Could not import file:\n{exc}")
             return
+
+        review = commands_to_review(resolved.host)
+        if review:
+            answer = QMessageBox.question(
+                self,
+                "Import host profile",
+                "This host profile runs commands without a submission:\n\n"
+                + "\n".join(review)
+                + "\n\nImport it switched off? Review it, then tick Enabled.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
 
         self.store.add_host(resolved.host)
         for preset in resolved.presets:
