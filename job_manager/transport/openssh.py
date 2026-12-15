@@ -158,7 +158,7 @@ class OpenSSHTransport(Transport):
         stderr = proc.stderr or ""
         if proc.returncode == 255 or "Host key verification failed" in stderr:
             lowered = stderr.lower()
-            if "host key verification failed" in lowered or "known_hosts" in lowered:
+            if "host key verification failed" in lowered:
                 if host_key_problem(stderr) == HOST_KEY_PROBLEM_CHANGED:
                     raise HostKeyChanged(self.host.hostname, stderr.strip())
                 raise HostKeyRejected(self.host.hostname, stderr.strip())

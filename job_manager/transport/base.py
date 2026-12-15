@@ -54,11 +54,16 @@ def host_key_problem(message: str) -> str:
     matching on that file name alone offered trust for exactly the wrong one.
     """
     lowered = (message or "").lower()
+    if "host key verification failed" not in lowered and (
+        "permission denied" in lowered or "authentication failed" in lowered
+    ):
+        # Authentication is only reached once the host key was accepted; a
+        # known_hosts warning printed on the way is not the reason it failed.
+        return ""
     if (
         HOST_KEY_CHANGED.lower() in lowered
         or "identification has changed" in lowered
         or "has changed and you have requested strict checking" in lowered
-        or "offending " in lowered
     ):
         return HOST_KEY_PROBLEM_CHANGED
     if (
