@@ -400,9 +400,15 @@ def submit_job(
 
 
 def _upload_text(transport: Transport, text: str, remote_path: str) -> None:
-    """Upload an in-memory string, forcing LF endings for the remote shell."""
+    """Upload an in-memory string, forcing LF endings for the remote shell.
+
+    A ``.ps1`` gets a UTF-8 byte order mark: Windows PowerShell 5.1 reads a
+    script without one in the system's ANSI code page, so a job directory or
+    input name outside ASCII reached the wrapper garbled and the job failed.
+    """
+    encoding = "utf-8-sig" if remote_path.lower().endswith(".ps1") else "utf-8"
     handle = tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", newline="\n", suffix=".sh", delete=False
+        mode="w", encoding=encoding, newline="\n", suffix=".sh", delete=False
     )
     try:
         with handle:
