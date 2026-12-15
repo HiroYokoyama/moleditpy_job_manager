@@ -192,8 +192,13 @@ class EndToEndCase(unittest.TestCase):
             return []
 
 
-@unittest.skipUnless(BASH, "needs a bash")
-class TestBashEndToEnd(EndToEndCase):
+class RunnerClaims:
+    """What the runner must do, run once per shell by the classes below.
+
+    A mixin rather than the bash class itself: a PowerShell class inheriting
+    from that one inherited its skip too, and so never ran without a bash.
+    """
+
     def test_a_submitted_job_actually_runs(self):
         # The whole point: submitting must start something that runs the job.
         self.submit()
@@ -258,8 +263,13 @@ class TestBashEndToEnd(EndToEndCase):
         self.assertIn("missing", transport.run(command).stdout)
 
 
+@unittest.skipUnless(BASH, "needs a bash")
+class TestBashEndToEnd(RunnerClaims, EndToEndCase):
+    """The claims, through bash."""
+
+
 @unittest.skipUnless(ON_WINDOWS, "the PowerShell runner needs Windows")
-class TestPowerShellEndToEnd(TestBashEndToEnd):
+class TestPowerShellEndToEnd(RunnerClaims, EndToEndCase):
     """The same claims, in the other language."""
 
     scheduler = SCHEDULER_WINDOWS
