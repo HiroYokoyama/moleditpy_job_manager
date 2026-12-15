@@ -228,7 +228,9 @@ class TestWhatTheDialogShows(unittest.TestCase):
     def test_the_command_names_the_port_actually_bound(self):
         # Not DEFAULT_PORT: when the default is taken the server moves, and a
         # command still naming the old number would publish someone else's.
-        self.assertEqual(web_monitor.tailscale_command(9999), "tailscale serve --bg 9999")
+        self.assertEqual(
+            web_monitor.tailscale_command(9999), "tailscale serve --bg --https=9999 9999"
+        )
 
     def test_the_url_carries_the_token(self):
         server = web_monitor.WebMonitorServer()
@@ -286,7 +288,9 @@ class TestRunningTheTailscaleCommand(unittest.TestCase):
         self.assertTrue(ok)
         # Not calls[0]: the readiness check runs first now, so the serve call
         # is asserted by presence rather than by position.
-        self.assertIn(["/usr/bin/tailscale", "serve", "--bg", "8770"], [c[0] for c in calls])
+        self.assertIn(
+            ["/usr/bin/tailscale", "serve", "--bg", "--https=8770", "8770"], [c[0] for c in calls]
+        )
 
     def test_the_command_is_a_list_so_no_shell_re_splits_it(self):
         run, calls = self._fake_run()
@@ -298,14 +302,14 @@ class TestRunningTheTailscaleCommand(unittest.TestCase):
         self.assertIsInstance(calls[0][0], list)
         self.assertNotIn("shell", calls[0][1])
 
-    def test_unpublishing_resets_rather_than_guessing_a_port(self):
+    def test_unpublishing_withdraws_only_its_own_port(self):
         run, calls = self._fake_run()
         with unittest.mock.patch.object(
             web_monitor.shutil, "which", return_value="/usr/bin/tailscale"
         ):
             with unittest.mock.patch.object(web_monitor.subprocess, "run", run):
-                web_monitor.stop_serving_on_tailnet()
-        self.assertEqual(calls[0][0][1:], ["serve", "reset"])
+                web_monitor.stop_serving_on_tailnet(8770)
+        self.assertEqual(calls[0][0][1:], ["serve", "--https=8770", "off"])
 
     def test_tailscales_own_error_is_what_reaches_the_user(self):
         # "not logged in" and "HTTPS is not enabled for this tailnet" are the
@@ -472,7 +476,7 @@ class TestTailscaleIsAskedBeforeItIsTold(unittest.TestCase):
             with unittest.mock.patch.object(web_monitor.subprocess, "run", run):
                 ok, _ = web_monitor.serve_on_tailnet(8770)
         self.assertTrue(ok)
-        self.assertIn(["/ts", "serve", "--bg", "8770"], calls)
+        self.assertIn(["/ts", "serve", "--bg", "--https=8770", "8770"], calls)
 
     def test_no_command_can_sit_waiting_on_an_answer_nobody_can_see(self):
         # capture_output hides any prompt, so stdin must be closed or the
@@ -489,7 +493,7 @@ class TestTailscaleIsAskedBeforeItIsTold(unittest.TestCase):
 
         with unittest.mock.patch.object(web_monitor.shutil, "which", return_value="/ts"):
             with unittest.mock.patch.object(web_monitor.subprocess, "run", run):
-                web_monitor.stop_serving_on_tailnet()
+                web_monitor.stop_serving_on_tailnet(8770)
         self.assertEqual(seen.get("stdin"), web_monitor.subprocess.DEVNULL)
 
 

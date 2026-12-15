@@ -30,6 +30,7 @@ from . import PLUGIN_VERSION
 from .tasks import run_async
 from .web_monitor import (
     serve_on_tailnet,
+    served_on_tailnet,
     stop_serving_on_tailnet,
     tailscale_available,
     tailscale_command,
@@ -79,8 +80,8 @@ class WebMonitorDialog(QDialog):
     def __init__(self, web, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.web = web
-        #: Whether *this dialog* ran the publish. Tailscale can already be
-        #: serving something else, which is not ours to withdraw.
+        #: Whether Tailscale publishes this view's port. Asked at open, so a
+        #: publish from an earlier window can still be withdrawn here.
         self._served = False
         self._dns = None
         #: A Tailscale call is in flight; the buttons stay off until it lands.
@@ -114,7 +115,7 @@ class WebMonitorDialog(QDialog):
         self.row_cmd.add_button(self.btn_serve)
         self.btn_unserve = QPushButton("Unpublish")
         self.btn_unserve.setToolTip(
-            "tailscale serve reset -- withdraw whatever this machine is serving."
+            "Withdraw this page from your tailnet. Anything else Tailscale serves is left alone."
         )
         self.btn_unserve.clicked.connect(self._stop_tailnet)
         self.row_cmd.add_button(self.btn_unserve)
@@ -156,8 +157,27 @@ class WebMonitorDialog(QDialog):
         layout.addWidget(box)
 
         self._refresh()
+        self._ask_whether_served()
 
     # ------------------------------------------------------------------
+
+    def _ask_whether_served(self) -> None:
+        if not tailscale_available():
+            return
+        port = self.web.tailnet_port
+
+        def done(served) -> None:
+            self._served = bool(served)
+            self._refresh()
+
+        run_async(
+            self.web.service.pool,
+            lambda: served_on_tailnet(port),
+            on_success=done,
+            on_error=lambda _message: None,
+            quiet=True,
+            owner=self,
+        )
 
     def _server(self):
         return self.web.server
@@ -208,7 +228,8 @@ class WebMonitorDialog(QDialog):
         port = self._server().port
 
         def done(ok: bool, message: str) -> None:
-            self._served = bool(ok)
+            if ok:
+                self._served = True
             self._refresh()
             if ok:
                 QMessageBox.information(
@@ -226,14 +247,16 @@ class WebMonitorDialog(QDialog):
     def _stop_tailnet(self) -> None:
         if self._busy:
             return
+        port = self.web.tailnet_port
 
         def done(ok: bool, message: str) -> None:
-            self._served = False
+            if ok:
+                self._served = False
             self._refresh()
             if not ok:
                 QMessageBox.warning(self, "Tailscale", message)
 
-        self._run_off_thread(stop_serving_on_tailnet, done)
+        self._run_off_thread(lambda: stop_serving_on_tailnet(port), done)
 
     def _renew(self) -> None:
         confirm = QMessageBox.question(
@@ -280,10 +303,15 @@ class WebMonitorDialog(QDialog):
             self.lbl_tailnet.setText("")
             self.btn_toggle.setText("Start serving")
         for row in (self.row_url, self.row_cmd, self.row_tailnet):
-            row.setEnabled(running)
+            # The field and its Copy, not the row: Unpublish sits on the
+            # command's row and has to stay usable with the server stopped.
+            row.field.setEnabled(running)
+            row.button.setEnabled(running)
             row.button.setText("Copy")
         self.btn_serve.setEnabled(running and available and not self._busy)
-        self.btn_unserve.setEnabled(running and available and self._served and not self._busy)
+        # Not tied to running: a stopped server can still be published, to a
+        # port nothing answers on, and that is exactly when it wants withdrawing.
+        self.btn_unserve.setEnabled(available and self._served and not self._busy)
         self.btn_serve.setText("Working..." if self._busy else "Run")
         self.btn_renew.setEnabled(running and not self._busy)
         if not available:

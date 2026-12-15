@@ -45,6 +45,8 @@ class WebService(QObject):
         self.service = service
         self.sampler = host_sampler.for_service(service)
         self.server = None
+        #: The port it last served on, which a tailnet publish may still name.
+        self.last_port = 0
         #: Why the last start failed, for whoever asked.
         self.error = ""
         self._idle = QTimer(self)
@@ -70,6 +72,11 @@ class WebService(QObject):
     @property
     def port(self) -> int:
         return self.server.port if self.running else 0
+
+    @property
+    def tailnet_port(self) -> int:
+        """The port a tailnet publish of this view is under, served or not."""
+        return self.port or self.last_port or self._preferred_port()
 
     def _preferred_port(self) -> int:
         from .web_monitor import DEFAULT_PORT
@@ -114,6 +121,7 @@ class WebService(QObject):
             logging.warning("Job Manager: web monitor did not start: %s", exc)
             self.changed.emit()
             return False
+        self.last_port = self.server.port
         self.publish()
         self.changed.emit()
         return True
@@ -132,6 +140,7 @@ class WebService(QObject):
             logging.warning("Job Manager: web monitor did not start: %s", exc)
             self.changed.emit()
             return False
+        self.last_port = self.server.port
         self.publish()
         self.changed.emit()
         return True
