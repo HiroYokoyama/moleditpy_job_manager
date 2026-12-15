@@ -259,9 +259,10 @@ class TestTheRunnerReallyHoldsBackOnMemory(unittest.TestCase):
                     where[entry] = name
             peak = max(peak, sum(1 for state in where.values() if state == "running"))
             if where and all(state == "done" for state in where.values()):
-                break
+                return peak
             time.sleep(0.05)
-        return peak
+        # A job held back for ever also keeps the peak low: a stalled queue.
+        self.fail(f"not every job finished: {where}")
 
     def test_it_detects_the_machines_own_budgets_when_none_is_set(self):
         # "detect" is the default for both, so this is the branch every fresh
