@@ -269,18 +269,34 @@ class TestSendingTheLimits(QueueControlTestCase):
         self.assertTrue(self.dlg.btn_apply_limits.isEnabled())
 
 
+class _HeldPool:
+    """Keeps each task until the test lets it run: a reply still in flight."""
+
+    def __init__(self):
+        self.tasks = []
+
+    def start(self, task):
+        self.tasks.append(task)
+
+
 class TestSelectionRaces(QueueControlTestCase):
     def test_an_answer_for_a_host_no_longer_selected_is_dropped(self):
         # The reply describes the host that was selected when it was sent.
         self.runner_host()
+        self.runner_host(id="runner2", name="other workstation")
         self.transport.when(PAUSED_NAME, stdout="paused\n")
         dialog = self.dialog()
+        self.addCleanup(setattr, self.service, "pool", self.service.pool)
+        self.service.pool = _HeldPool()
         self.select(dialog, "runner1")
+        [first] = self.service.pool.tasks
 
-        dialog._current = self.store.hosts["host1"]
-        dialog._refresh_queue_state()
+        self.select(dialog, "runner2")
+        first.run_sync()
 
+        self.assertEqual(dialog._current.id, "runner2")
         self.assertFalse(dialog.chk_pause.isChecked())
+        self.assertNotEqual(dialog.lbl_queue.text(), "The queue is held.")
 
 
 if __name__ == "__main__":
