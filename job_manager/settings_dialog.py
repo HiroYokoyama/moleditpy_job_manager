@@ -417,14 +417,16 @@ class SettingsDialog(QDialog):
         if enabled and not web.running:
             if not web.start():
                 QMessageBox.warning(self, "Web Monitor", f"Could not start: {web.error}")
-        elif not enabled and web.running:
+        elif not enabled:
+            # Also when it is not running: a start that failed, or that waits
+            # for its port, would otherwise be retried at every launch.
             web.stop()
         self._sync_web_status()
 
     def _sync_web_status(self) -> None:
         web = self._web()
         self.chk_web.blockSignals(True)
-        self.chk_web.setChecked(web.running)
+        self.chk_web.setChecked(web.running or bool(self.store.get_pref("host_monitor_web", False)))
         self.chk_web.blockSignals(False)
         if web.running:
             self.lbl_web.setText(f"Serving on 127.0.0.1:{web.port}")
