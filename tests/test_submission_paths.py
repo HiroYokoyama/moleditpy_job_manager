@@ -251,7 +251,8 @@ class SubmissionCase(unittest.TestCase):
         self.assertEqual(self.run_to_completion(job), STATE_DONE)
         # Everything the wrapper writes there is named per job, because the
         # directory is the user's and may hold other jobs.
-        self.assertIn(job.id[:6], job.script_name + job.sentinel_name + job.log_file)
+        for name in (job.script_name, job.sentinel_name, job.log_file):
+            self.assertIn(job.id[:6], name)
 
     def staged_path(self, path: str) -> str:
         return path
