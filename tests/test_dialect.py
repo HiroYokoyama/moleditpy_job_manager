@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import uuid
 
 from job_manager import dialect
 from job_manager.models import SCHEDULER_SHELL, SCHEDULER_SLURM, SCHEDULER_WINDOWS, HostProfile
@@ -115,8 +116,13 @@ class TestThePowerShellCommandsReallyWork(unittest.TestCase):
         # this machine's profile directory into a command meant for a remote
         # Windows host. It is only safe to stop if PowerShell really does the
         # expansion at the far end -- quoted, and through -LiteralPath.
-        name = "moleditpy_tilde_probe"
-        target = os.path.join(os.path.expanduser("~"), name)
+        # PowerShell's own idea of home: Windows PowerShell does not take it
+        # from USERPROFILE, so it may not be the one conftest points at. A
+        # name nobody else uses, so the cleanup cannot remove a user's folder.
+        home = self.run_ps("$HOME").strip()
+        name = f"moleditpy_tilde_probe_{uuid.uuid4().hex}"
+        target = os.path.join(home, name)
+        self.assertFalse(os.path.exists(target))
         self.addCleanup(shutil.rmtree, target, ignore_errors=True)
 
         self.run_ps(self.speak.mkdirs(f"~/{name}"))
