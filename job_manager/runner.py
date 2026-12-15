@@ -30,6 +30,7 @@ from .input_names import (
 )
 from .models import (
     BACKEND_LOCAL,
+    SCHEDULER_SHELL,
     SCHEDULER_WINDOWS,
     SENTINEL_NAME,
     STARTED_NAME,
@@ -1245,17 +1246,34 @@ def _classify_sentinel(raw: str, job: Job) -> str:
     return STATE_DONE if code == 0 else STATE_FAILED
 
 
-def cancel_job(transport: Transport, host: HostProfile, job: Job) -> None:
+#: What kill and taskkill say about a process that is already gone.
+_ALREADY_GONE = re.compile(r"no such process|process \S+ not found", re.IGNORECASE)
+
+
+def cancel_job(transport: Transport, host: HostProfile, job: Job) -> bool:
+    """Cancel a job in its scheduler. False when it had already finished.
+
+    The built-in modes know a job only by its pid. A job that ended since the
+    last poll leaves that pid free for the system to hand to some other
+    process, which a kill would then take down; so its exit-code file is read
+    first, and a job that has one is left for the poll to report as it ended.
+    """
     scheduler = get_scheduler(host.scheduler)
     if not job.remote_job_id:
-        return
+        return True
+    if host.scheduler in (SCHEDULER_SHELL, SCHEDULER_WINDOWS) and job.remote_dir:
+        probe = Job.from_dict(job.to_dict())
+        if _read_sentinels(transport, [probe])[0] in (STATE_DONE, STATE_FAILED):
+            return False
     result = transport.run(scheduler.cancel_command(job.remote_job_id))
     if not result.ok:
         detail = (result.stderr or result.stdout).strip()
         # Already gone is a success from the user's point of view.
-        if "invalid job id" in detail.lower() or "unknown job" in detail.lower():
-            return
+        lowered = detail.lower()
+        if "invalid job id" in lowered or "unknown job" in lowered or _ALREADY_GONE.search(detail):
+            return True
         raise TransportError(f"Cancel failed: {detail[:300]}")
+    return True
 
 
 def tail_log(transport: Transport, job: Job, lines: int = 200) -> str:
