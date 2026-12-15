@@ -613,10 +613,6 @@ class TestElapsedTicks(DialogTestCase):
         self.assertEqual(self.dialog._ticker.interval(), 1000)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheRowMenu(DialogTestCase):
     """Right click offers the same actions as the buttons, disabled alike."""
 
@@ -918,15 +914,19 @@ class TestTheCardsStack(HostMonitorTestCase):
     def test_relayout_is_skipped_when_the_column_count_is_unchanged(self):
         # resizeEvent fires on every pixel of a drag; rebuilding the grid each
         # time would fight the user's mouse.
+        self.eight_hosts()
         dialog = self.monitor()
         dialog.resize(1000, 600)
         dialog._relayout()
-        before = dialog._laid_out_for
+        self.assertGreater(dialog._laid_out_for, 1)
 
-        dialog.resize(1010, 600)
-        dialog._relayout()
+        with unittest.mock.patch.object(
+            dialog.grid, "addWidget", wraps=dialog.grid.addWidget
+        ) as placed:
+            dialog.resize(1010, 600)
+            dialog._relayout()
 
-        self.assertEqual(dialog._laid_out_for, before)
+        placed.assert_not_called()
 
 
 class TestTheCardResponds(HostMonitorTestCase):
@@ -1633,3 +1633,7 @@ class TestLongErrorDoesNotStretchCard(HostMonitorTestCase):
         # Rendering with a narrow width exercises paintEvent elision without crashing.
         card.resize(260, card.sizeHint().height())
         card.grab()
+
+
+if __name__ == "__main__":
+    unittest.main()

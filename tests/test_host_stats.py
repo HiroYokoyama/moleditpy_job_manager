@@ -196,10 +196,6 @@ class TestGpus(unittest.TestCase):
         self.assertIn("NVSMI\\nvidia-smi.exe", host_stats.POWERSHELL_COMMAND)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestCoresAreNotThreads(unittest.TestCase):
     """`nproc` counts logical processors, which is not what a core is."""
 
@@ -374,3 +370,7 @@ class TestJobServerResources:
 
         stats = from_server({"memory_used_mb": 8192, "memory_total_mb": 8192})
         assert stats.memory_fraction == pytest.approx(1.0, abs=1e-3)
+
+
+if __name__ == "__main__":
+    unittest.main()

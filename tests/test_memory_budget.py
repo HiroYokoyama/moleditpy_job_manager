@@ -259,9 +259,10 @@ class TestTheRunnerReallyHoldsBackOnMemory(unittest.TestCase):
                     where[entry] = name
             peak = max(peak, sum(1 for state in where.values() if state == "running"))
             if where and all(state == "done" for state in where.values()):
-                break
+                return peak
             time.sleep(0.05)
-        return peak
+        # A job held back for ever also keeps the peak low: a stalled queue.
+        self.fail(f"not every job finished: {where}")
 
     def test_it_detects_the_machines_own_budgets_when_none_is_set(self):
         # "detect" is the default for both, so this is the branch every fresh
@@ -346,10 +347,6 @@ class TestTheDefaultHostUsesTheHelper(unittest.TestCase):
         self.assertEqual(requested_cores(SubmitPreset()), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestDetectingWhatTheHostHas(unittest.TestCase):
     """The Detect button, and the runner's own fallback, must count cores."""
 
@@ -419,3 +416,7 @@ class TestDetectingWhatTheHostHas(unittest.TestCase):
             remote_runner.parse_probe(from_runner.stdout)[0],
             remote_runner.parse_probe(from_probe.stdout)[0],
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,9 +2,9 @@
 
 Two things have to happen before any ``job_manager`` import:
 
-1. Point the plugin's data directory at a throwaway location. Without it the
-   suite would read and write the developer's real
-   ``~/.moleditpy/job_manager/jobs.json``.
+1. Point the plugin's data directory, and the home directory itself, at a
+   throwaway location. Without it the suite would read and write the
+   developer's real ``~/.moleditpy/job_manager/jobs.json``.
 2. Make Qt headless and create the single QApplication that must outlive every
    test -- when PySide6 is installed at all. CI installs only pytest, so the Qt
    test modules skip themselves there.
@@ -33,7 +33,9 @@ if os.path.abspath(tempfile.gettempdir()) == os.path.abspath(os.getcwd()):
 # on their own; a run left a few hundred entries in the system temp directory.
 # Everything a run creates -- in this process and in the processes it starts --
 # goes under one directory that is removed when the session ends.
-_SESSION_TMP = tempfile.mkdtemp(prefix="moleditpy_job_manager_tests_")
+# realpath turns the runner's 8.3 short name (RUNNER~1) into the long one,
+# so a path under the fake home has no "~" the tilde tests would mistake.
+_SESSION_TMP = os.path.realpath(tempfile.mkdtemp(prefix="moleditpy_job_manager_tests_"))
 tempfile.tempdir = _SESSION_TMP
 for _name in ("TMP", "TEMP", "TMPDIR"):
     os.environ[_name] = _SESSION_TMP
@@ -44,6 +46,16 @@ for _name in ("TMP", "TEMP", "TMPDIR"):
 os.environ["TERM"] = "dumb"
 
 os.environ["MOLEDITPY_JOB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="data_")
+
+# A local host's default remote_root is ~/moleditpy_jobs, and a test that
+# submitted to one without overriding it put a job directory and a live helper
+# runner into the developer's real home. The shells and PowerShell a test
+# starts inherit this too. XDG_* would otherwise still name the real home.
+_SESSION_HOME = tempfile.mkdtemp(prefix="home_")
+for _name in ("HOME", "USERPROFILE"):
+    os.environ[_name] = _SESSION_HOME
+for _name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+    os.environ.pop(_name, None)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:

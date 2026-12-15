@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -35,14 +36,47 @@ def is_database(path: str) -> bool:
     return str(path).lower().endswith(EXTENSION)
 
 
+#: What os.link raises where the file system has no hard links: FAT and exFAT
+#: (EPERM), and SMB/CIFS and some other network mounts.
+_NO_HARD_LINKS = frozenset(
+    {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EMLINK}
+)
+
+
 def install_new_file(source, target):
     """Atomically install a complete file without replacing an existing name."""
     if os.name == "nt":
         # Windows rename refuses an existing target, and also works on FAT/
         # removable drives where hard links are unavailable.
         os.rename(source, target)
-    else:
+        return
+    try:
         os.link(source, target)
+    except OSError as error:
+        if isinstance(error, FileExistsError) or error.errno not in _NO_HARD_LINKS:
+            raise
+        # Claim the name first, so a file someone else created is still never
+        # replaced, then move the finished file over the empty claim.
+        os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        try:
+            os.replace(source, target)
+        except OSError:
+            os.unlink(target)
+            raise
+
+
+def _sqlite_uri(path) -> str:
+    """A ``file:`` URI SQLite accepts for ``path``, a network share included.
+
+    ``as_uri()`` puts a UNC server in the authority (``file://server/share``),
+    which SQLite refuses with "invalid uri authority", so a list on a share
+    could be neither opened nor saved. An empty authority and the UNC path
+    after it (``file:////server/share``) is what SQLite reads as one.
+    """
+    uri = path.as_uri()
+    if uri.startswith("file://") and not uri.startswith("file:///"):
+        uri = "file:////" + uri[len("file://") :]
+    return uri
 
 
 @contextmanager
@@ -66,7 +100,7 @@ def connection(path: str, *, write=False, exclusive=False):
             created = True
         opened = Path(temporary) if temporary else target
         db = sqlite3.connect(
-            opened.as_uri() + ("?mode=rw" if write else "?mode=ro"),
+            _sqlite_uri(opened) + ("?mode=rw" if write else "?mode=ro"),
             uri=True,
             timeout=WRITE_TIMEOUT if write else READ_TIMEOUT,
             isolation_level=None,

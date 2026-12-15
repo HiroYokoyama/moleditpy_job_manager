@@ -200,7 +200,10 @@ def _settle_state(job: Job, directory: str, names: Sequence[str], record, server
     sentinel = job.sentinel_name or SENTINEL_NAME
     rc = _read_sentinel(directory, [name for name in names if name == sentinel])
     if rc is None:
-        for entry in reversed((record or {}).get("history") or []):
+        from .job_metadata import _number
+
+        history = (record or {}).get("history")
+        for entry in reversed(history if isinstance(history, list) else []):
             if isinstance(entry, dict) and entry.get("event") in ("finished", "cancelled"):
                 state = str(entry.get("state") or "") or (
                     STATE_CANCELLED if entry.get("event") == "cancelled" else ""
@@ -208,10 +211,10 @@ def _settle_state(job: Job, directory: str, names: Sequence[str], record, server
                 if state:
                     job.state = state
                     job.rc = entry.get("rc") if isinstance(entry.get("rc"), int) else job.rc
-                    job.finished_at = float(entry.get("at") or job.finished_at or 0.0)
+                    job.finished_at = _number(entry.get("at") or job.finished_at or 0.0)
                     return
-        server_job = (server or {}).get("job") or {}
-        if server_job.get("state"):
+        server_job = (server or {}).get("job")
+        if isinstance(server_job, dict) and server_job.get("state"):
             job.state = str(server_job["state"])
             job.rc = server_job.get("exit_code")
             return
@@ -266,6 +269,10 @@ def scan_folder(
             job = None if recorded else _job_for(directory, names, root)
         except OSError:
             logging.debug("Job Manager: could not read %s", directory, exc_info=True)
+            continue
+        except (ValueError, TypeError, AttributeError):
+            # One hand-edited or foreign record must not end the whole scan.
+            logging.warning("Job Manager: skipped malformed job records in %s", directory)
             continue
         jobs.extend(recorded)
         if job is not None:

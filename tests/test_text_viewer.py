@@ -263,6 +263,17 @@ class TestOpeningAResult(DialogTestCase):
         viewer = self.dialog._detail_dialogs[-1]
         self.addCleanup(viewer.close)
 
+        # Elsewhere replacing an open file succeeds, so look for the handle.
+        if os.path.isdir("/proc/self/fd"):
+            real = os.path.realpath(path)
+            held = []
+            for fd in os.listdir("/proc/self/fd"):
+                try:
+                    if os.readlink(os.path.join("/proc/self/fd", fd)) == real:
+                        held.append(fd)
+                except OSError:
+                    continue
+            self.assertEqual(held, [])
         os.replace(path, path + ".old")
         os.remove(path + ".old")
 

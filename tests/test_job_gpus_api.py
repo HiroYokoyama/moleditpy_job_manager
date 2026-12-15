@@ -94,7 +94,7 @@ class TestGpusReachAJobServer(ApiTestCase):
         self.host.runner_detect = False
         self.host.runner_gpus = 0
 
-    def send(self, features, **body):
+    def send(self, features, client=None, **body):
         from job_manager.models import Job
         from job_manager.server_backend import JobServerBackend
 
@@ -102,7 +102,7 @@ class TestGpusReachAJobServer(ApiTestCase):
         preset = self.service.submitted[-1][1]
         backend = object.__new__(JobServerBackend)
         backend.host = self.host
-        backend.client = _ServerClient(features)
+        backend.client = client or _ServerClient(features)
         job = Job(name="gputest", host_id=self.host.id)
         backend.submit(preset, job, [self.input_path])
         return backend.client.specs
@@ -118,8 +118,10 @@ class TestGpusReachAJobServer(ApiTestCase):
         assert "gpus" not in specs[-1]["resources"]
 
     def test_an_older_server_refuses_before_uploading(self):
+        client = _ServerClient([])
         with pytest.raises(ValueError, match="1.10"):
-            self.send([], gpus=1)
+            self.send([], client=client, gpus=1)
+        assert client.specs == []
 
 
 def test_cli_passes_gpus_including_zero():

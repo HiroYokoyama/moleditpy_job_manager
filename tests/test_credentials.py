@@ -8,6 +8,7 @@ paramiko backend was always handed ``None``.
 
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -26,14 +27,19 @@ from job_manager.models import (  # noqa: E402
 from job_manager.service import JobService  # noqa: E402
 from job_manager.store import JobStore  # noqa: E402
 
-from .fakes import make_preset  # noqa: E402
+from .fakes import FakeTransport, make_preset  # noqa: E402
 
 
 class CredentialsTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="credentials_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = JobStore(self.tmp)
-        self.host = HostProfile(name="c", hostname="h", backend=BACKEND_PARAMIKO, ask_password=True)
+        # .invalid never resolves: nothing here may reach a real SSH server
+        # with the test's password.
+        self.host = HostProfile(
+            name="c", hostname="myhost.invalid", backend=BACKEND_PARAMIKO, ask_password=True
+        )
         self.store.add_host(self.host)
         self.service = JobService(self.store)
         self.addCleanup(self.service.shutdown)
@@ -95,13 +101,16 @@ class TestNoSecretIsPersisted(CredentialsTestCase):
 
     def test_the_password_is_not_in_the_job_record(self):
         self.service.set_password(self.host.id, "hunter2")
+        self.service.transport_for = lambda host: FakeTransport(host)
         job = self.service.submit(self.host, make_preset(), "j", [__file__])
         self.assertNotIn("hunter2", json.dumps(job.to_dict()))
 
     def test_a_reloaded_store_has_no_memory_of_it(self):
         self.service.set_password(self.host.id, "hunter2")
         self.store.save_settings()
-        self.assertFalse(JobService(JobStore(self.tmp)).has_password(self.host.id))
+        reloaded = JobService(JobStore(self.tmp))
+        self.addCleanup(reloaded.shutdown)
+        self.assertFalse(reloaded.has_password(self.host.id))
 
 
 class TestForgettingAPassword(CredentialsTestCase):

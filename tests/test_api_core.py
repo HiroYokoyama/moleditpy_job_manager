@@ -526,7 +526,8 @@ class TestTheToken(unittest.TestCase):
         path = api_core.write_endpoint_file(self.directory, port, "t")
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
-        data["pid"] = os.getpid() + 1
+        # A process that is certainly running: a dead pid is a stale file.
+        data["pid"] = os.getppid()
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(data, handle)
 
@@ -604,10 +605,6 @@ class TestThePreferences(unittest.TestCase):
         self.assertEqual(store.DEFAULT_PREFS["api_port"], api_core.DEFAULT_PORT)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheTokenIsSafeOnACommandLine(unittest.TestCase):
     """The shipped CLI takes --token, so the secret has to survive argparse.
 
@@ -645,3 +642,7 @@ class TestTheTokenIsSafeOnACommandLine(unittest.TestCase):
         for _ in range(2000):
             parsed = parser.parse_args(["--token", api_core.new_token(32), "ping"])
             self.assertTrue(parsed.token)
+
+
+if __name__ == "__main__":
+    unittest.main()

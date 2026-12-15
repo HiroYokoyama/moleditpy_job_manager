@@ -30,6 +30,7 @@ from .input_names import (
 )
 from .models import (
     BACKEND_LOCAL,
+    SCHEDULER_SHELL,
     SCHEDULER_WINDOWS,
     SENTINEL_NAME,
     STARTED_NAME,
@@ -107,6 +108,54 @@ from .transport.base import Transport, TransportError
 DEFAULT_LOG_NAME = "job.log"
 #: Marks the boundaries of a sentinel sweep so one command covers many jobs.
 _SENTINEL_MARK = "@@MOLEDITPY@@"
+
+#: The longest command line a sweep sends at once. cmd.exe, the default shell
+#: of OpenSSH on Windows, stops at 8191 characters, and a Windows command goes
+#: out as base64 UTF-16 at nearly three times its length; elsewhere Linux caps
+#: one argument -- the whole of an ssh command -- at 128 KiB.
+_WINDOWS_COMMAND_LIMIT = 7000
+_POSIX_COMMAND_LIMIT = 100_000
+
+
+def _read_many(
+    transport: Transport,
+    paths: Sequence[str],
+    mark: str,
+    what: str = "",
+    host: Optional[HostProfile] = None,
+) -> List[Optional[str]]:
+    """Every file in ``paths``, in as few commands as fit on one command line.
+
+    One entry per path, in order: what was printed for it between the marks,
+    or None when the output stopped short of it. A sweep of every finished
+    job in one command failed outright on a Windows host once some ten jobs
+    had ended together -- and kept failing, since the same jobs were read
+    again on every poll. ``what`` names the operation for a command that fails;
+    without it a failure is not an error and its output is read as it is.
+    """
+    host = host or transport.host
+    speak = dialect.for_host(host)
+    limit = (
+        _WINDOWS_COMMAND_LIMIT if dialect.wrap_remote(host, "x") != "x" else _POSIX_COMMAND_LIMIT
+    )
+    batches: List[List[str]] = []
+    for path in paths:
+        if (
+            batches
+            and len(dialect.wrap_remote(host, speak.read_files(batches[-1] + [path], mark)))
+            <= limit
+        ):
+            batches[-1].append(path)
+        else:
+            batches.append([path])
+    contents: List[Optional[str]] = []
+    for batch in batches:
+        result = transport.run(speak.read_files(batch, mark))
+        if what:
+            result.check(what)
+        chunks: List[Optional[str]] = list((result.stdout or "").split(mark)[1:])
+        contents += (chunks + [None] * len(batch))[: len(batch)]
+    return contents
 
 
 def effective_root(host: HostProfile) -> str:
@@ -400,9 +449,15 @@ def submit_job(
 
 
 def _upload_text(transport: Transport, text: str, remote_path: str) -> None:
-    """Upload an in-memory string, forcing LF endings for the remote shell."""
+    """Upload an in-memory string, forcing LF endings for the remote shell.
+
+    A ``.ps1`` gets a UTF-8 byte order mark: Windows PowerShell 5.1 reads a
+    script without one in the system's ANSI code page, so a job directory or
+    input name outside ASCII reached the wrapper garbled and the job failed.
+    """
+    encoding = "utf-8-sig" if remote_path.lower().endswith(".ps1") else "utf-8"
     handle = tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", newline="\n", suffix=".sh", delete=False
+        mode="w", encoding=encoding, newline="\n", suffix=".sh", delete=False
     )
     try:
         with handle:
@@ -518,16 +573,11 @@ def find_job_records(transport: Transport, host: HostProfile, depth: int = 2) ->
     if not names:
         return []
     records: List[dict] = []
-    # In slices, so a root with thousands of jobs is not one command line
-    # longer than the host accepts.
-    for start in range(0, len(names), 100):
-        batch = names[start : start + 100]
-        paths = [remote_paths.join(root, name) for name in batch]
-        result = transport.run(speak.read_files(paths, _RECORD_MARK))
-        for chunk in (result.stdout or "").split(_RECORD_MARK)[1:]:
-            record = job_metadata.parse(chunk.strip())
-            if record is not None:
-                records.append(record)
+    paths = [remote_paths.join(root, name) for name in names]
+    for chunk in _read_many(transport, paths, _RECORD_MARK, host=host):
+        record = job_metadata.parse(chunk.strip()) if chunk is not None else None
+        if record is not None:
+            records.append(record)
     return records
 
 
@@ -1000,8 +1050,13 @@ def poll_runner(transport: Transport, host: HostProfile, jobs: Sequence[Job]) ->
                         updates.pop(job.id, None)
                     else:
                         updates[job.id] = states[place]
-                elif place == "done":
-                    updates.pop(job.id, None)  # The next poll reads its completion evidence.
+                elif place == "done" and where.get(job.id) != "done":
+                    # It reached done/ between the two listings, so its
+                    # evidence may not have been written when it was read; the
+                    # next poll reads it. Seen in done/ both times, a job with
+                    # no exit code anywhere is over and LOST: holding it back
+                    # every poll left it RUNNING for ever.
+                    updates.pop(job.id, None)
     return updates
 
 
@@ -1009,14 +1064,11 @@ def _runner_statuses(transport: Transport, directory: str, jobs: Sequence[Job]) 
     """What the helper wrote in ``status/`` for each job: its exit code, or
     :data:`remote_runner.STATUS_BLOCKED` for one it set aside rather than ran.
     Empty for a job it has written nothing for."""
-    speak = dialect.for_host(transport.host)
     paths = [remote_paths.join(directory, "status", job.remote_job_id) for job in jobs]
-    result = transport.run(speak.read_files(paths, _SENTINEL_MARK))
-    result.check("read helper completion status")
-    chunks = (result.stdout or "").split(_SENTINEL_MARK)[1:]
+    chunks = _read_many(transport, paths, _SENTINEL_MARK, "read helper completion status")
     statuses: Dict[str, str] = {}
-    for index, job in enumerate(jobs):
-        raw = chunks[index].strip() if index < len(chunks) else ""
+    for job, chunk in zip(jobs, chunks):
+        raw = (chunk or "").strip()
         first = raw.splitlines()[0].strip() if raw.splitlines() else ""
         if first and first != dialect.MISSING:
             statuses[job.id] = first
@@ -1172,17 +1224,12 @@ def poll_host(transport: Transport, host: HostProfile, jobs: Sequence[Job]) -> D
 
 def _read_sentinels(transport: Transport, jobs: Sequence[Job]) -> List[str]:
     """One command reads every finished job's exit-code file."""
-    speak = dialect.for_host(transport.host)
     paths = [remote_paths.join(job.remote_dir, sentinel_for(job)) for job in jobs]
-    result = transport.run(speak.read_files(paths, _SENTINEL_MARK))
-    result.check("read job completion status")
-
-    chunks = (result.stdout or "").split(_SENTINEL_MARK)[1:]
-    outcomes: List[str] = []
-    for index, job in enumerate(jobs):
-        raw = chunks[index].strip() if index < len(chunks) else dialect.MISSING
-        outcomes.append(_classify_sentinel(raw, job))
-    return outcomes
+    chunks = _read_many(transport, paths, _SENTINEL_MARK, "read job completion status")
+    return [
+        _classify_sentinel(chunk.strip() if chunk is not None else dialect.MISSING, job)
+        for job, chunk in zip(jobs, chunks)
+    ]
 
 
 def _classify_sentinel(raw: str, job: Job) -> str:
@@ -1199,17 +1246,34 @@ def _classify_sentinel(raw: str, job: Job) -> str:
     return STATE_DONE if code == 0 else STATE_FAILED
 
 
-def cancel_job(transport: Transport, host: HostProfile, job: Job) -> None:
+#: What kill and taskkill say about a process that is already gone.
+_ALREADY_GONE = re.compile(r"no such process|process \S+ not found", re.IGNORECASE)
+
+
+def cancel_job(transport: Transport, host: HostProfile, job: Job) -> bool:
+    """Cancel a job in its scheduler. False when it had already finished.
+
+    The built-in modes know a job only by its pid. A job that ended since the
+    last poll leaves that pid free for the system to hand to some other
+    process, which a kill would then take down; so its exit-code file is read
+    first, and a job that has one is left for the poll to report as it ended.
+    """
     scheduler = get_scheduler(host.scheduler)
     if not job.remote_job_id:
-        return
+        return True
+    if host.scheduler in (SCHEDULER_SHELL, SCHEDULER_WINDOWS) and job.remote_dir:
+        probe = Job.from_dict(job.to_dict())
+        if _read_sentinels(transport, [probe])[0] in (STATE_DONE, STATE_FAILED):
+            return False
     result = transport.run(scheduler.cancel_command(job.remote_job_id))
     if not result.ok:
         detail = (result.stderr or result.stdout).strip()
         # Already gone is a success from the user's point of view.
-        if "invalid job id" in detail.lower() or "unknown job" in detail.lower():
-            return
+        lowered = detail.lower()
+        if "invalid job id" in lowered or "unknown job" in lowered or _ALREADY_GONE.search(detail):
+            return True
         raise TransportError(f"Cancel failed: {detail[:300]}")
+    return True
 
 
 def tail_log(transport: Transport, job: Job, lines: int = 200) -> str:

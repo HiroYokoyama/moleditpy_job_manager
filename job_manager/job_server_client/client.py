@@ -360,22 +360,30 @@ class JobServerClient:
             expected = (response.headers.get("X-SHA256") or "").lower()
             if not re.fullmatch(r"[0-9a-f]{64}", expected):
                 raise ValueError("Server sent no file checksum")
-            if offset and (
-                response.status != 206
-                or not response.headers.get("Content-Range", "").startswith(f"bytes {offset}-")
-            ):
-                raise ValueError("Server did not honor resume range")
+            # The size comes from the response: a file a running job is still
+            # writing has grown since the listing, and the checksum covers
+            # exactly the bytes the server measured when it answered.
+            size = entry["size"]
+            if offset:
+                match = re.fullmatch(
+                    r"bytes ([0-9]+)-([0-9]+)/([0-9]+)", response.headers.get("Content-Range", "")
+                )
+                if response.status != 206 or not match or int(match.group(1)) != offset:
+                    raise ValueError("Server did not honor resume range")
+                size = int(match.group(3))
+            elif (response.headers.get("Content-Length") or "").isdigit():
+                size = int(response.headers["Content-Length"])
             with open_regular(partial, "r+b") as stream:
                 if not offset:
                     stream.truncate(0)
                 stream.seek(offset)
                 while data := response.read(1024 * 1024):
                     stream.write(data)
-                    if stream.tell() > entry["size"]:
+                    if stream.tell() > size:
                         raise ValueError("Download exceeded expected file size")
         from .files import sha256
 
-        if partial.stat().st_size != entry["size"] or sha256(partial) != expected:
+        if partial.stat().st_size != size or sha256(partial) != expected:
             partial.unlink()
             raise ValueError("Downloaded file checksum differs; retry from zero")
         partial.replace(destination)

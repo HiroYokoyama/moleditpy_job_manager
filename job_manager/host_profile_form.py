@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .models import (
+    BACKEND_JOB_SERVER,
     BACKEND_LOCAL,
     BACKEND_OPENSSH,
     BACKEND_PARAMIKO,
@@ -477,9 +478,19 @@ class HostProfileForm(QWidget):
         ):
             self.connection_form.setRowVisible(widget, runner)
 
-    def _collect(self, host: HostProfile) -> HostProfile:
+    def _collect(self, host: HostProfile, validate: bool = True) -> HostProfile:
+        """Write the form onto ``host``.
+
+        An invalid Job Server URL raises ValueError before anything is
+        written. ``validate=False`` takes it as typed, for comparing forms.
+        """
+        server_url = self.txt_server_url.text().strip()
+        if validate and server_url and self.cmb_backend.currentData() == BACKEND_JOB_SERVER:
+            from .server_backend import validate_server_url
+
+            server_url = validate_server_url(server_url, self.chk_server_lan_http.isChecked())
         host.server_allow_lan_http = self.chk_server_lan_http.isChecked()
-        host.server_url = self.txt_server_url.text().strip()
+        host.server_url = server_url
         host.server_key_path = self.txt_server_key.text().strip()
         host.server_ca_file = self.txt_server_ca.text().strip()
         host.server_id = self.txt_server_id.text().strip()
@@ -526,13 +537,6 @@ class HostProfileForm(QWidget):
         # 1-4 s would be clamped up anyway; store what will actually happen.
         host.poll_interval = max(MIN_POLL_INTERVAL, poll) if poll else 0
         if host.is_job_server:
-            from .server_backend import validate_server_url
-
-            host.server_url = (
-                validate_server_url(host.server_url, host.server_allow_lan_http)
-                if host.server_url
-                else ""
-            )
             host.hostname = host.server_url
             host.equal_path = ""
             host.max_concurrent = 0

@@ -285,7 +285,7 @@ load leaves behind (`HttpOnly`, `SameSite=Strict`). It is compared with
 with a page you paste into a phone would hand a full-control credential to a
 browser history.
 
-Reaching the page from elsewhere is `tailscale serve --bg <port>`, which
+Reaching the page from elsewhere is `tailscale serve --bg --https=<port> <port>`, which
 requires HTTPS to be enabled for the tailnet (admin console ▸ DNS ▸ HTTPS
 Certificates). The plugin checks that before running anything: without it
 Serve has no certificate to obtain and simply waits, which is indistinguishable

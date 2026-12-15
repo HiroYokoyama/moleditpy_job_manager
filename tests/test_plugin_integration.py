@@ -33,6 +33,7 @@ HAS_MAIN_APP = _MAIN_APP_SRC is not None
 USED_CONTEXT_MEMBERS = (
     "add_menu_action",
     "register_drop_handler",
+    "register_file_opener",
     "get_window",
     "register_window",
     "get_main_window",
@@ -46,6 +47,7 @@ class StubPluginContext:
     def __init__(self):
         self.menu_actions = []
         self.drop_handlers = []
+        self.file_openers = {}
         self.windows = {}
         self.status_messages = []
         self.main_window = MagicMock()
@@ -55,6 +57,9 @@ class StubPluginContext:
 
     def register_drop_handler(self, callback, priority=0):
         self.drop_handlers.append((callback, priority))
+
+    def register_file_opener(self, extension, callback, priority=0):
+        self.file_openers[extension] = callback
 
     def add_plugin_menu(self, path, callback, text=None, icon=None, shortcut=None):
         # Present because the host has it, and asserted against: these entries
@@ -88,6 +93,28 @@ class TestInitializeContract(unittest.TestCase):
         # see plugin_menu_manager.add_registered_plugin_actions.
         for path, _callback in self.context.menu_actions:
             self.assertTrue(path.startswith("Extensions/"), path)
+
+    def test_both_job_list_formats_get_a_file_opener(self):
+        from job_manager.store import JOB_EXTENSIONS
+
+        self.assertEqual(sorted(self.context.file_openers), sorted(JOB_EXTENSIONS))
+        for callback in self.context.file_openers.values():
+            self.assertTrue(callable(callback))
+
+    def test_the_member_list_names_every_member_the_source_uses(self):
+        # The real-context tier checks this list, so a member missing from it
+        # can be renamed in the host without any test noticing.
+        import re
+
+        root = os.path.dirname(job_manager.__file__)
+        used = set()
+        for folder, _dirs, files in os.walk(root):
+            for name in files:
+                if name.endswith(".py"):
+                    with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                        used.update(re.findall(r"\bcontext\.([a-z_]+)\(", handle.read()))
+        self.assertTrue(used)
+        self.assertEqual(sorted(used - set(USED_CONTEXT_MEMBERS)), [])
 
     def test_callbacks_are_callable(self):
         for _path, callback in self.context.menu_actions:

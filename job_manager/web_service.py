@@ -45,6 +45,8 @@ class WebService(QObject):
         self.service = service
         self.sampler = host_sampler.for_service(service)
         self.server = None
+        #: The port it last served on, which a tailnet publish may still name.
+        self.last_port = 0
         #: Why the last start failed, for whoever asked.
         self.error = ""
         self._idle = QTimer(self)
@@ -71,6 +73,11 @@ class WebService(QObject):
     def port(self) -> int:
         return self.server.port if self.running else 0
 
+    @property
+    def tailnet_port(self) -> int:
+        """The port a tailnet publish of this view is under, served or not."""
+        return self.port or self.last_port or self._preferred_port()
+
     def _preferred_port(self) -> int:
         from .web_monitor import DEFAULT_PORT
 
@@ -92,9 +99,16 @@ class WebService(QObject):
             return True
         # Read from disk, not minted here: a link saved on a phone has to keep
         # working across restarts.
-        self.server = WebMonitorServer(
-            ensure_web_token(self.service.store.directory), on_request=self._requested.emit
-        )
+        try:
+            token = ensure_web_token(self.service.store.directory)
+        except OSError as exc:
+            # A data directory that cannot be written: said here, where both
+            # the Settings switch and this window's button can show it.
+            self.error = f"Could not write the access token: {exc}"
+            logging.warning("Job Manager: web monitor token could not be written: %s", exc)
+            self.changed.emit()
+            return False
+        self.server = WebMonitorServer(token, on_request=self._requested.emit)
         self.service.store.set_pref("host_monitor_web", True)
         if wait_for_port:
             self._wait_until = time.monotonic() + PORT_WAIT_SECONDS
@@ -107,6 +121,7 @@ class WebService(QObject):
             logging.warning("Job Manager: web monitor did not start: %s", exc)
             self.changed.emit()
             return False
+        self.last_port = self.server.port
         self.publish()
         self.changed.emit()
         return True
@@ -125,6 +140,7 @@ class WebService(QObject):
             logging.warning("Job Manager: web monitor did not start: %s", exc)
             self.changed.emit()
             return False
+        self.last_port = self.server.port
         self.publish()
         self.changed.emit()
         return True

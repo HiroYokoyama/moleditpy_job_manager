@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,11 +47,11 @@ class TestHostShareLogic(unittest.TestCase):
         return HostProfile(
             name="TSUBAME 4.0",
             hostname="tsubame",
-            username="ua02703",
+            username="user01",
             backend=BACKEND_OPENSSH,
             scheduler=SCHEDULER_SGE,
             remote_root="~/work",
-            submit_options="-g tga-lab",
+            submit_options="-g group01",
             monitor_usage=False,
             poll_interval=180,
             key_path="/home/user/.ssh/id_ed25519",
@@ -83,7 +84,7 @@ class TestHostShareLogic(unittest.TestCase):
         for field_name in PRIVATE_HOST_FIELDS:
             self.assertNotIn(field_name, bundle["host"])
         self.assertEqual(bundle["host"]["username"], "{{ASK}}")
-        self.assertEqual(bundle["host"]["submit_options"], "-g tga-lab")
+        self.assertEqual(bundle["host"]["submit_options"], "-g group01")
         self.assertEqual(len(bundle["presets"]), 1)
         self.assertEqual(bundle["default_preset"], "TSUBAME cpu_4")
         self.assertNotIn("id", bundle["presets"][0])
@@ -149,21 +150,21 @@ class TestHostShareLogic(unittest.TestCase):
             ],
         )
         answers = {
-            prompts[0].key: "ua02703",
-            prompts[1].key: "tga-lab",
-            prompts[2].key: "ua02703",
+            prompts[0].key: "user01",
+            prompts[1].key: "group01",
+            prompts[2].key: "user01",
             prompts[3].key: "2:00:00",
         }
         resolved = resolve_host_bundle(bundle, answers, existing_names=["TSUBAME 4.0"])
         self.assertEqual(resolved.host.name, "TSUBAME 4.0 (2)")
-        self.assertEqual(resolved.host.username, "ua02703")
-        self.assertEqual(resolved.host.remote_root, "/gs/bs/tga-lab/ua02703/jobs")
-        self.assertEqual(resolved.host.submit_options, "-g tga-lab")
+        self.assertEqual(resolved.host.username, "user01")
+        self.assertEqual(resolved.host.remote_root, "/gs/bs/group01/user01/jobs")
+        self.assertEqual(resolved.host.submit_options, "-g group01")
         self.assertEqual(resolved.host.key_path, "")
         self.assertEqual(len(resolved.presets), 1)
         self.assertEqual(resolved.presets[0].host_id, resolved.host.id)
         self.assertEqual(resolved.presets[0].walltime, "2:00:00")
-        self.assertEqual(resolved.presets[0].pre_commands, ["echo group=tga-lab"])
+        self.assertEqual(resolved.presets[0].pre_commands, ["echo group=group01"])
         self.assertEqual(resolved.default_preset_id, resolved.presets[0].id)
 
     def test_bundled_isct_tsubame_example_is_valid_and_prompts_once(self):
@@ -204,17 +205,19 @@ class TestHostsDialogShareUI(unittest.TestCase):
 
         _ensure_app()
         self.tmp = tempfile.mkdtemp(prefix="jm_host_share_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = JobStore(self.tmp)
         self.service = JobService(self.store)
+        self.addCleanup(self.service.shutdown)
         self.host = self.store.add_host(
             HostProfile(
                 name="TSUBAME 4.0",
                 hostname="tsubame",
-                username="ua02703",
+                username="user01",
                 backend=BACKEND_OPENSSH,
                 scheduler=SCHEDULER_SGE,
                 remote_root="~/work",
-                submit_options="-g tga-lab",
+                submit_options="-g group01",
                 monitor_usage=False,
                 poll_interval=180,
             )

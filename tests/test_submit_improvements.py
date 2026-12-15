@@ -26,7 +26,14 @@ def temp_store(tmp_path):
 
 @pytest.fixture
 def service(temp_store):
-    return JobService(temp_store)
+    svc = JobService(temp_store)
+    yield svc
+    # Its poller is running, and every wizard made on it would outlive the test.
+    for widget in QApplication.topLevelWidgets():
+        if isinstance(widget, SubmitDialog) and widget.service is svc:
+            widget.close()
+            widget.deleteLater()
+    svc.shutdown()
 
 
 def test_submit_dialog_scan_resources_disables_inputs(service, qapp):

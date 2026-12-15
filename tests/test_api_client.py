@@ -381,10 +381,6 @@ class TestThroughTheJobManagerEntryPoint(ClientTestCase):
         self.assertIn("not running", result.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAddedHttpFeatures(ClientTestCase):
     def test_after_and_relay_over_http(self):
         parent = self.add_job(state="RUNNING", remote_dir="/scratch/previous")
@@ -411,3 +407,7 @@ class TestAddedHttpFeatures(ClientTestCase):
         self.host.concurrency_mode = MODE_RUNNER
         reply = in_thread(lambda: self.client.configure_queue(self.host.id, paused=True))
         self.assertTrue(reply["paused"])
+
+
+if __name__ == "__main__":
+    unittest.main()

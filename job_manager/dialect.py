@@ -20,6 +20,7 @@ the user's profile directory before quoting.
 from __future__ import annotations
 
 import base64
+import re
 import shlex
 from typing import List, Sequence
 
@@ -42,6 +43,21 @@ PRESENT = "PRESENT"
 #: What :meth:`Dialect.stat` prints first: what the path is, if anything.
 FILE = "FILE"
 DIRECTORY = "DIRECTORY"
+
+
+#: Every character PowerShell takes as a single quote: the ASCII one and the
+#: four typographic ones, U+2018 to U+201B.
+_PS_SINGLE_QUOTES = re.compile("['\u2018\u2019\u201a\u201b]")
+
+
+def ps_single_quoted(text: str) -> str:
+    """``text`` as a PowerShell single-quoted string literal.
+
+    PowerShell closes a single-quoted string on a curly quote as readily as on
+    ``'``, so a name like ``Bob\u2019s`` ended the literal early and left the rest
+    to be parsed as code unless each of those is doubled too.
+    """
+    return "'" + _PS_SINGLE_QUOTES.sub(lambda m: m.group(0) * 2, str(text or "")) + "'"
 
 
 class Dialect:
@@ -144,7 +160,7 @@ class Dialect:
         it ever leaving the machine -- a previous job's checkpoint or
         geometry, reused by a new one.
         """
-        return f"cp -f {self.quote(source)} {self.quote(destination)}"
+        return f"cp -f -- {self.quote(source)} {self.quote(destination)}"
 
     def relay_lines(self, source_dir: str, filenames: Sequence[str]) -> List[str]:
         """Script lines that copy each of ``filenames`` in from ``source_dir``.
@@ -167,7 +183,8 @@ class Dialect:
         for name in filenames:
             source = remote_paths.join(source_dir, name)
             if "/" in name:
-                lines.append(self.mkdirs(remote_paths.dirname(name)))
+                # ./ so a folder named -x is not read by mkdir as an option.
+                lines.append(self.mkdirs("./" + remote_paths.dirname(name)))
             # Quoted, not interpolated raw: a file name may contain a single
             # quote, which closed the message's own quoting and left the rest
             # of the name being read as shell words.
@@ -198,7 +215,7 @@ class PowerShellDialect(Dialect):
         # also disagreed with schedulers.windows.ps_quote, which never expanded
         # it, so the runner queue and the plugin's own housekeeping commands
         # were pointed at two different directories on the same host.
-        return "'" + str(path or "").replace("'", "''") + "'"
+        return ps_single_quoted(path)
 
     def mkdirs(self, path: str) -> str:
         # -Force is the -p: it creates parents and is silent when the directory
@@ -262,7 +279,8 @@ class PowerShellDialect(Dialect):
 
     def where_am_i(self, path: str) -> str:
         return (
-            f"Set-Location -LiteralPath {self.quote(path)}; (Get-Location).ProviderPath; "
+            f"Set-Location -LiteralPath {self.quote(path)} -ErrorAction Stop; "
+            "(Get-Location).ProviderPath; "
             "[Environment]::UserName; [System.Net.Dns]::GetHostName()"
         )
 
@@ -332,7 +350,9 @@ class PowerShellDialect(Dialect):
     def run_in(self, directory: str, command: str) -> str:
         # `;` not `&&`: Windows PowerShell 5.1 has no pipeline chain operators
         # at all, and `&&` there is a parser error rather than a no-op.
-        return f"Set-Location -LiteralPath {self.quote(directory)}; {command}"
+        # Stop, or a missing directory is reported and the command runs anyway
+        # wherever the session started.
+        return f"Set-Location -LiteralPath {self.quote(directory)} -ErrorAction Stop; {command}"
 
     def probe(self) -> str:
         return "'moleditpy_ok'; [System.Net.Dns]::GetHostName()"

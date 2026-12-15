@@ -9,6 +9,7 @@ real queue refuses or misreads.
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -307,7 +308,9 @@ class TestNewFieldsRoundTrip(unittest.TestCase):
 
 class TestPollIntervalFor(unittest.TestCase):
     def setUp(self):
-        self.store = JobStore(tempfile.mkdtemp(prefix="interval_"))
+        tmp = tempfile.mkdtemp(prefix="interval_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        self.store = JobStore(tmp)
         self.store.set_pref("poll_interval", 120)
 
     def add(self, **overrides):
@@ -337,6 +340,7 @@ class TestPollIntervalFor(unittest.TestCase):
 class TestSubmitJobCarriesTheOptions(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="options_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.input_path = os.path.join(self.tmp, "mol.inp")
         with open(self.input_path, "w", encoding="utf-8") as handle:
             handle.write("! B3LYP\n")

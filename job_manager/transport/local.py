@@ -18,13 +18,14 @@ truncating the file onto itself.
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import subprocess
 import sys
 from typing import List, Optional
 
-from .base import CommandResult, Transport, TransportError
+from .base import POWERSHELL_UTF8, CommandResult, Transport, TransportError
 
 #: Where a bash lives on Windows when it is not on PATH.
 _WINDOWS_BASH_CANDIDATES = (
@@ -165,6 +166,8 @@ class LocalTransport(Transport):
 
         self._require_shell()
         wrapped = remote_paths.wrap_login(cmd, self.host.environment_commands())
+        if self.kind == SHELL_POWERSHELL:
+            wrapped = POWERSHELL_UTF8 + "\n" + wrapped
         limit = int(timeout or self.host.command_timeout or 60)
         argv: List[str] = self._argv(wrapped)
         try:
@@ -195,6 +198,10 @@ class LocalTransport(Transport):
                 # Job directory and download directory are the same place;
                 # copying would truncate the file onto itself.
                 return
+            if not os.path.isfile(source):
+                # Checked before makedirs, which otherwise left the target's
+                # empty directories behind for a copy that could never happen.
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), source)
             os.makedirs(os.path.dirname(os.path.abspath(destination)), exist_ok=True)
             shutil.copyfile(source, destination)
         except OSError as exc:

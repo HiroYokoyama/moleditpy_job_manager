@@ -65,6 +65,8 @@ from .transport import create_transport
 #: subfolders included (as deep as any pattern may reach). The wrapper's own
 #: log stays on the host either way; see fetch_results.
 EVERY_OUTPUT = ("**",)
+#: What a cancel's work returns for a job that had ended before it arrived.
+_ALREADY_FINISHED = "already finished"
 
 
 def not_waiting(job: Job) -> str:
@@ -528,7 +530,7 @@ class JobService(QObject):
             else []
         )
 
-        def work() -> None:
+        def work() -> object:
             if host.is_job_server:
                 from .server_backend import backend_for
 
@@ -536,16 +538,24 @@ class JobService(QObject):
             transport = self.transport_for(host)
             try:
                 if host.uses_remote_runner:
-                    cancel_in_runner(transport, host, job)
+                    # Released before the cancel: a helper pass landing between
+                    # the two saw a predecessor that ended without exit code 0
+                    # and set the dependents aside for good.
                     for dependent in dependents:
                         release_in_runner(transport, host, dependent)
-                else:
-                    cancel_job(transport, host, job)
+                    cancel_in_runner(transport, host, job)
+                elif not cancel_job(transport, host, job):
+                    return _ALREADY_FINISHED
             finally:
                 transport.close()
 
         def done(_result) -> None:
             if self.store.jobs.get(job.id) is not job:
+                return
+            if _result is _ALREADY_FINISHED:
+                # Left to the poll, which reports how it ended and downloads.
+                self.message.emit(f"{job.name} had already finished; nothing was cancelled")
+                self.poller.prime(host.id)
                 return
             for dependent in dependents:
                 if self.store.jobs.get(dependent.id) is dependent:

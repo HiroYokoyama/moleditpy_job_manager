@@ -487,10 +487,13 @@ class TestAPendingDownloadIsNotLeftConnected(unittest.TestCase):
         dlg.reject()
 
         self.assertFalse(dlg._pending)
+        status = dlg.lbl_status.text()
         # Nothing left listening: emitting must not reach the closed window.
         service.results_ready.emit(self.job.id, [])
         service.error.emit(f"{self.job.name} exploded")
         service.download_failed.emit(self.job.id, "connection reset")
+        self.assertEqual(dlg.lbl_status.text(), status)
+        self.assertNotIn("connection reset", dlg.lbl_status.text())
 
     def test_transfer_failure_unblocks_browser_and_ignores_another_job(self):
         service = _FakeService()

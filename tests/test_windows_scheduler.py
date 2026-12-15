@@ -17,6 +17,7 @@ import tempfile
 import unittest
 
 from job_manager.models import SENTINEL_NAME, SubmitPreset
+from job_manager.runner import _upload_text
 from job_manager.schedulers import get_scheduler
 from job_manager.schedulers.windows import ps_quote
 
@@ -26,6 +27,18 @@ POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 #: images ship pwsh, so gating on the interpreter alone ran these on Linux --
 #: where the payloads (cmd /c) and the cancel (taskkill) do not exist.
 ON_WINDOWS = os.name == "nt" and POWERSHELL is not None
+
+
+class _CopyTransport:
+    """Just enough of a transport for the plugin's own uploader to write a file."""
+
+    def upload(self, local: str, remote: str) -> None:
+        shutil.copyfile(local, remote)
+
+
+def write_like_the_plugin(script: str, path: str) -> None:
+    """Write the wrapper exactly as a submission uploads it, encoding included."""
+    _upload_text(_CopyTransport(), script, path)
 
 
 def make_preset(command: str, **kwargs) -> SubmitPreset:
@@ -75,6 +88,18 @@ class TestScriptShape(unittest.TestCase):
         # 5.1, and a BOM in front of the exit code makes it unparseable.
         self.assertIn("-Encoding ascii", self.script())
 
+    def test_the_sentinel_is_named_literally(self):
+        # -Path reads [ ] as a wildcard: in a directory such as C:\work[1]
+        # the old sentinel was not removed and the new one was not written.
+        script = self.scheduler.build_script(
+            "job", make_preset("cmd /c exit 0"), "in.inp", "job.log", remote_dir=r"C:\work[1]"
+        )
+        lines = [line for line in script.splitlines() if SENTINEL_NAME in line]
+        writes = [line for line in lines if "Set-Content" in line or "Remove-Item" in line]
+        self.assertEqual(len(writes), 2)
+        for line in writes:
+            self.assertIn("-LiteralPath", line)
+
     def test_the_job_directory_is_baked_in(self):
         self.assertIn(r"Set-Location -LiteralPath 'C:\jobs\opt'", self.script())
         self.assertNotIn("PSScriptRoot", self.script())
@@ -97,6 +122,36 @@ class TestScriptShape(unittest.TestCase):
 
     def test_a_non_numeric_predecessor_is_never_interpolated(self):
         self.assertNotIn("Get-Process", self.script(run_after="1; rm -rf /"))
+
+
+class TestTheUploadedEncoding(unittest.TestCase):
+    """Unconditional: what Windows PowerShell 5.1 is given to read."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="windows_upload_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def uploaded(self, name: str, text: str) -> bytes:
+        path = os.path.join(self.tmp, name)
+        write_like_the_plugin(text, path)
+        with open(path, "rb") as handle:
+            return handle.read()
+
+    def test_a_powershell_script_carries_a_utf8_byte_order_mark(self):
+        # Without one, 5.1 reads the script in the ANSI code page: a job
+        # directory under C:\\Users\\<non-ASCII name> became mojibake and
+        # Set-Location failed before the job could start.
+        raw = self.uploaded("moleditpy_run.ps1", "Set-Location -LiteralPath 'C:\\ジョブ'")
+
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+        self.assertEqual(raw[3:].decode("utf-8"), "Set-Location -LiteralPath 'C:\\ジョブ'")
+
+    def test_other_files_get_no_byte_order_mark(self):
+        # bash runs the .sh wrappers, and Python parses the JSON records:
+        # neither wants a BOM in front of the first line.
+        for name in ("moleditpy_run.sh", "record.json"):
+            with self.subTest(name=name):
+                self.assertFalse(self.uploaded(name, "echo ジョブ").startswith(b"\xef\xbb\xbf"))
 
 
 class TestCommands(unittest.TestCase):
@@ -173,8 +228,7 @@ class TestItReallyRuns(unittest.TestCase):
             "job", make_preset(command), "in.inp", "job.log", remote_dir=self.tmp, **kwargs
         )
         path = os.path.join(self.tmp, "moleditpy_run.ps1")
-        with open(path, "w", encoding="ascii", newline="") as handle:
-            handle.write(script)
+        write_like_the_plugin(script, path)
         subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path],
             capture_output=True,
@@ -239,8 +293,7 @@ class TestItReallyRuns(unittest.TestCase):
             "job", script_preset, "in.inp", "job.log", remote_dir=self.tmp
         )
         path = os.path.join(self.tmp, "moleditpy_run.ps1")
-        with open(path, "w", encoding="ascii", newline="") as handle:
-            handle.write(script)
+        write_like_the_plugin(script, path)
         subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path],
             capture_output=True,
@@ -250,6 +303,35 @@ class TestItReallyRuns(unittest.TestCase):
 
         self.assertTrue(os.path.exists(os.path.join(self.tmp, SENTINEL_NAME)))
 
+    def test_a_non_ascii_job_directory_and_input_name_survive(self):
+        # Read without a BOM, Windows PowerShell 5.1 decoded this script in the
+        # ANSI code page: Set-Location failed, so no sentinel was written and
+        # the job read LOST.
+        directory = os.path.join(self.tmp, "ジョブ")
+        os.makedirs(directory, exist_ok=True)
+        with open(os.path.join(directory, "ベンゼン.inp"), "w", encoding="utf-8") as handle:
+            handle.write("! opt\n")
+        script = self.scheduler.build_script(
+            "job",
+            make_preset(
+                "if (Test-Path -LiteralPath '{input}') { cmd /c exit 6 } else { cmd /c exit 2 }"
+            ),
+            "ベンゼン.inp",
+            "job.log",
+            remote_dir=directory,
+        )
+        path = os.path.join(directory, "moleditpy_run.ps1")
+        write_like_the_plugin(script, path)
+        subprocess.run(
+            [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+        with open(os.path.join(directory, SENTINEL_NAME), encoding="ascii") as handle:
+            self.assertEqual(handle.read().strip(), "6")
+
     def test_a_path_with_a_space_and_a_quote_is_handled(self):
         awkward = os.path.join(self.tmp, "Bob's jobs")
         os.makedirs(awkward, exist_ok=True)
@@ -257,8 +339,7 @@ class TestItReallyRuns(unittest.TestCase):
             "job", make_preset("cmd /c exit 5"), "in.inp", "job.log", remote_dir=awkward
         )
         path = os.path.join(self.tmp, "moleditpy_run.ps1")
-        with open(path, "w", encoding="ascii", newline="") as handle:
-            handle.write(script)
+        write_like_the_plugin(script, path)
         subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path],
             capture_output=True,

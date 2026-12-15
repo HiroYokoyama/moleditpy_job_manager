@@ -36,8 +36,9 @@ from .test_runner_end_to_end import BASH, ON_WINDOWS, EndToEndCase
 START_TIMEOUT = 90.0
 
 
-@unittest.skipUnless(BASH, "needs a bash")
-class TestBashForce(EndToEndCase):
+class ForceClaims:
+    """Forcing a job past the queue, run once per shell by the classes at the end."""
+
     def setUp(self):
         super().setUp()
         # One slot, so a second job has to wait -- unless it is forced.
@@ -159,8 +160,9 @@ class TestBashForce(EndToEndCase):
         self.assertEqual(detail["limits"].get("slots"), 1)
 
 
-@unittest.skipUnless(BASH, "needs a bash")
-class TestBashHostFiles(EndToEndCase):
+class HostFileClaims:
+    """Reading the host's files, run once per shell by the classes at the end."""
+
     def setUp(self):
         super().setUp()
         self.data = os.path.join(self.root, "jobs", "data")
@@ -213,8 +215,20 @@ class TestBashHostFiles(EndToEndCase):
         self.assertIn("no such file", skipped[0][1])
 
 
+# Each shell's class names the mixin, not the bash class: inheriting from that
+# inherited its skip too, so the PowerShell tests never ran without a bash.
+@unittest.skipUnless(BASH, "needs a bash")
+class TestBashForce(ForceClaims, EndToEndCase):
+    """Forcing, through bash."""
+
+
+@unittest.skipUnless(BASH, "needs a bash")
+class TestBashHostFiles(HostFileClaims, EndToEndCase):
+    """Host files, through bash."""
+
+
 @unittest.skipUnless(ON_WINDOWS, "the PowerShell runner needs Windows")
-class TestPowerShellForce(TestBashForce):
+class TestPowerShellForce(ForceClaims, EndToEndCase):
     scheduler = SCHEDULER_WINDOWS
 
     def command_that_touches(self, path: str) -> str:
@@ -225,7 +239,7 @@ class TestPowerShellForce(TestBashForce):
 
 
 @unittest.skipUnless(ON_WINDOWS, "the PowerShell runner needs Windows")
-class TestPowerShellHostFiles(TestBashHostFiles):
+class TestPowerShellHostFiles(HostFileClaims, EndToEndCase):
     scheduler = SCHEDULER_WINDOWS
 
 

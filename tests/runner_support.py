@@ -12,6 +12,8 @@ import signal
 import subprocess
 from typing import Optional
 
+from job_manager import remote_runner
+
 #: What a host is given for ``command_timeout`` in a test that really starts a
 #: process, rather than the production default of 60 s.
 #:
@@ -60,9 +62,18 @@ def kill_dispatched_jobs(runner_dir: str, shell: Optional[str] = None) -> int:
             pids.append(pid)
     if shell and pids:
         listed = " ".join(str(pid) for pid in pids)
+        # The runner makes each job the leader of its own process group, and
+        # the wrapper traps TERM -- which bash defers until the payload in the
+        # foreground ends. Signalling the leader alone left both running, so
+        # the group goes, the way the plugin's own cancel does it.
+        kill = remote_runner.kill_job_command('"$p"')
         try:
             result = subprocess.run(
-                [shell, "-c", f"for p in {listed}; do kill -TERM $p 2>/dev/null && echo $p; done"],
+                [
+                    shell,
+                    "-c",
+                    f'for p in {listed}; do kill -0 "$p" 2>/dev/null || continue; {kill}; echo "$p"; done',
+                ],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -74,7 +85,10 @@ def kill_dispatched_jobs(runner_dir: str, shell: Optional[str] = None) -> int:
     killed = 0
     for pid in pids:
         try:
-            os.kill(pid, signal.SIGTERM)
+            if hasattr(os, "killpg") and os.getpgid(pid) == pid:
+                os.killpg(pid, signal.SIGTERM)
+            else:
+                os.kill(pid, signal.SIGTERM)
         except OSError:
             # Already gone, which is the ordinary case: the entry is only
             # removed once the runner has reaped it.

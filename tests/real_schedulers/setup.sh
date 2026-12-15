@@ -203,4 +203,12 @@ Subsystem sftp internal-sftp
 EOF
 sudo mkdir -p /run/sshd
 sudo /usr/sbin/sshd -f "$LAB/sshd_config" -E "$LAB/sshd.log"
-ssh-keyscan -p 2222 127.0.0.1 > "$LAB/known_hosts" 2>/dev/null
+# Written from the key sshd was given rather than scanned: sshd returns from
+# daemonising before it listens, and a scan that lost that race left
+# known_hosts empty and failed every case on host-key checking.
+printf '[127.0.0.1]:2222 %s\n' "$(cut -d' ' -f1,2 "$LAB/ssh_host_ed25519_key.pub")" > "$LAB/known_hosts"
+for attempt in $(seq 1 30); do
+  [ -n "$(ssh-keyscan -p 2222 127.0.0.1 2>/dev/null)" ] && break
+  if [ "$attempt" -eq 30 ]; then sudo cat "$LAB/sshd.log" >&2; echo "sshd is not listening on 2222" >&2; exit 1; fi
+  sleep 1
+done

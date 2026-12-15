@@ -16,7 +16,13 @@ import shutil
 import tempfile
 import unittest
 
-from job_manager.input_scan import Resources, format_memory, scan, scan_text
+from job_manager.input_scan import MAX_BYTES, Resources, format_memory, scan, scan_text
+
+
+def open_text(path: str) -> str:
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
 
 ORCA = """! B3LYP def2-SVP Opt
 %pal nprocs 8 end
@@ -127,9 +133,9 @@ class TestTheOtherPrograms(unittest.TestCase):
         found = scan_text("$rem\n  MEM_TOTAL 8000\n  METHOD b3lyp\n$end\n")
         self.assertEqual((found.program, found.memory_mb), ("Q-Chem", 8000))
 
-    def test_gamess_megawords_are_eight_bytes_each(self):
+    def test_gamess_mwords_is_per_process_so_no_total_is_claimed(self):
         found = scan_text(" $CONTRL SCFTYP=RHF $END\n $SYSTEM MWORDS=250 $END\n")
-        self.assertEqual((found.program, found.memory_mb), ("GAMESS", 2000))
+        self.assertFalse(found.found)
 
 
 class TestItRefusesToGuess(unittest.TestCase):
@@ -193,6 +199,10 @@ class TestReadingFromDisk(unittest.TestCase):
         # into memory to find out it says nothing.
         path = self.write("%mem=2GB\n#p hf\n" + ("x" * 5_000_000))
         self.assertEqual(scan(path).memory_mb, 2048)
+        # And what lies past the front is really never read.
+        past = self.write("! HF\n" + ("x" * 99 + "\n") * (MAX_BYTES // 100 + 1) + "%maxcore 2000\n")
+        self.assertEqual(scan_text(open_text(past)).memory_mb, 2000)
+        self.assertFalse(scan(past).memory_mb)
 
 
 class TestFormattingItBack(unittest.TestCase):

@@ -174,6 +174,8 @@ class TextEditorDialog(TextDialog):
         self.path = path
         self._format = TextFormat()
         self._editable = True
+        #: The encoding chosen in Reopen with Encoding, or None to detect it.
+        self._load_encoding: Optional[Tuple[str, bytes]] = None
         #: A format choice is a change the undo stack does not know about.
         self._format_changed = False
         self._stamp: Optional[Tuple[int, int]] = None
@@ -466,8 +468,15 @@ class TextEditorDialog(TextDialog):
             self.act_edit_mode.blockSignals(False)
             return
         if not on and self.path is not None:
-            # Whatever was discarded goes; the view shows the file again.
-            self._load()
+            # Whatever was discarded goes; the view shows the file again, read
+            # the way it was opened (a cp932 file reopened by hand stays so).
+            try:
+                self._load(self._load_encoding)
+            except (OSError, UnicodeError) as exc:
+                self.set_text(f"Could not read {self.path}: {exc}")
+                self.view.document().setModified(False)
+                self._editable = False
+                self._sync_file_state()
         self._apply_edit_mode(on)
 
     def _apply_edit_mode(self, on: bool) -> None:
@@ -503,6 +512,7 @@ class TextEditorDialog(TextDialog):
 
     def _load(self, encoding: Optional[Tuple[str, bytes]] = None) -> None:
         document = read_document(self.path, encoding=encoding)
+        self._load_encoding = encoding
         self.set_text(document.text)
         self.view.document().setModified(False)
         self._format = document.format

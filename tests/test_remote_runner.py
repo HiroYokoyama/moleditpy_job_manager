@@ -30,6 +30,8 @@ from job_manager.remote_runner import (
     SUBDIRS,
     build_job_script,
     build_runner_script,
+    cancel_command,
+    ensure_runner_command,
     entry_name,
     is_paused_command,
     next_sequence,
@@ -37,6 +39,7 @@ from job_manager.remote_runner import (
     parse_listing,
     pause_command,
     prepare_command,
+    release_command,
 )
 
 from .bash_support import bash_path, find_bash
@@ -106,8 +109,12 @@ class RunnerHarness(unittest.TestCase):
         after: str = "",
         require_success: bool = True,
         priority: int = 0,
+        staged: bool = False,
     ) -> str:
-        """Write a job's wrapper and queue a script for it, as the plugin does."""
+        """Write a job's wrapper and queue a script for it, as the plugin does.
+
+        ``staged`` stops after the write to tmp/, leaving the move to the test.
+        """
         job_dir = os.path.join(self.jobs, job_id)
         os.makedirs(job_dir, exist_ok=True)
         with open(os.path.join(job_dir, "run.sh"), "w", encoding="utf-8", newline="\n") as handle:
@@ -139,12 +146,14 @@ class RunnerHarness(unittest.TestCase):
         temp = os.path.join(self.dir, "tmp", entry)
         with open(temp, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(script)
-        os.replace(temp, os.path.join(self.dir, "queue", entry))
+        if not staged:
+            os.replace(temp, os.path.join(self.dir, "queue", entry))
         return entry
 
-    def start_runner(self):
+    def start_runner(self, env=None):
         process = subprocess.Popen(
             [BASH, "-lc", f"exec bash {shlex.quote(bash_path(self.script_path))}"],
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
@@ -423,6 +432,125 @@ class TestDependencies(RunnerHarness):
 
 
 @needs_bash
+class TestReleasingADependent(RunnerHarness):
+    """Cancel one job of a chain and keep the ones behind it."""
+
+    def output(self, command: str) -> str:
+        command = command.replace(self.tmp, bash_path(self.tmp))
+        result = subprocess.run([BASH, "-lc", command], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_a_release_marks_the_job_and_leaves_its_script_alone(self):
+        # Rewriting the queued script raced the runner's claim: a claim between
+        # the read and the write left the job running *and* back in queue/.
+        first = self.enqueue("aaa", "exit 0")
+        second = self.enqueue("bbb", f"touch {self.marker('ran')}", after="aaa")
+        queued = os.path.join(self.dir, "queue", second)
+        with open(queued, "rb") as handle:
+            original = handle.read()
+
+        self.assertEqual(self.output(release_command(self.dir, second)), "released")
+        self.assertEqual(self.output(cancel_command(self.dir, first)), "dequeued")
+
+        with open(queued, "rb") as handle:
+            self.assertEqual(handle.read(), original)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "after_any", second)))
+        self.start_runner()
+        self.wait_for(lambda: self.status(second) == "0", what="the released job to run")
+
+    def test_a_live_older_helper_still_has_the_header_rewritten(self):
+        # It predates the marker and reads only the header.
+        self.enqueue("aaa", "exit 0")
+        second = self.enqueue("bbb", "exit 0", after="aaa")
+        os.makedirs(os.path.join(self.dir, "lock"), exist_ok=True)
+        lock_pid = bash_path(os.path.join(self.dir, "lock", "pid"))
+
+        self.output(f"echo $$ > {shlex.quote(lock_pid)}; " + release_command(self.dir, second))
+
+        with open(os.path.join(self.dir, "queue", second), encoding="utf-8") as handle:
+            self.assertIn("# moleditpy-require-success: 0", handle.read())
+
+    def test_a_job_no_longer_waiting_is_not_reported_released(self):
+        entry = self.enqueue("aaa", "exit 0")
+        os.replace(os.path.join(self.dir, "queue", entry), os.path.join(self.dir, "running", entry))
+
+        self.assertEqual(self.output(release_command(self.dir, entry)), "")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "after_any", entry)))
+
+
+@needs_bash
+class TestTheLock(RunnerHarness):
+    """What the plugin's ensure step makes of a lock it finds."""
+
+    def ensure(self) -> str:
+        command = ensure_runner_command(self.dir, RUNNER_SCRIPT_NAME)
+        command = command.replace(self.tmp, bash_path(self.tmp))
+        result = subprocess.run([BASH, "-lc", command], capture_output=True, text=True, timeout=30)
+        if "started" in result.stdout:
+            lock = os.path.join(self.dir, "lock")
+            self.addCleanup(self._wait_for_exit, lock)
+        return result.stdout.strip()
+
+    @staticmethod
+    def _wait_for_exit(lock):
+        # The queue is empty, so the helper started leaves at once.
+        deadline = time.time() + 30
+        while os.path.isdir(lock) and time.time() < deadline:
+            time.sleep(0.05)
+
+    def lock(self, **files) -> str:
+        lock = os.path.join(self.dir, "lock")
+        os.makedirs(lock, exist_ok=True)
+        for name, text in files.items():
+            with open(os.path.join(lock, name), "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text + "\n")
+        return lock
+
+    def age(self, lock: str, minutes: float) -> None:
+        then = time.time() - minutes * 60
+        for name in os.listdir(lock) + [""]:
+            os.utime(os.path.join(lock, name), (then, then))
+
+    def test_a_lock_still_waiting_for_its_pid_is_left_alone(self):
+        # The moment between mkdir and the pid being written: a second ensure
+        # here took the lock for a dead one and started a second helper.
+        self.lock()
+
+        self.assertEqual(self.ensure(), "running")
+
+    def test_a_lock_that_never_got_a_pid_is_reclaimed_in_the_end(self):
+        self.age(self.lock(), 5)
+
+        self.assertEqual(self.ensure(), "started")
+
+    def test_a_dead_pid_on_this_machine_is_reclaimed(self):
+        self.lock(pid="999999999")
+
+        self.assertEqual(self.ensure(), "started")
+
+    def test_a_helper_on_another_login_node_is_not_judged_by_this_process_table(self):
+        self.lock(pid="999999999", host="othernode", beat="999999999")
+
+        self.assertEqual(self.ensure(), "running")
+
+    def test_a_helper_on_another_node_that_stopped_beating_is_reclaimed(self):
+        self.age(self.lock(pid="999999999", host="othernode", beat="999999999"), 30)
+
+        self.assertEqual(self.ensure(), "started")
+
+    def test_the_lock_names_this_machine(self):
+        self.enqueue("aaa", f"sleep {BUSY}")
+        self.assertEqual(self.ensure(), "started")
+        name = subprocess.run(
+            [BASH, "-c", "hostname 2>/dev/null || uname -n"], capture_output=True, text=True
+        ).stdout.strip()
+
+        with open(os.path.join(self.dir, "lock", "host"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read().strip(), name)
+
+
+@needs_bash
 class TestPause(RunnerHarness):
     def test_pausing_holds_the_queue(self):
         open(os.path.join(self.dir, PAUSED_NAME), "w").close()
@@ -519,25 +647,28 @@ class TestTheShutdownRace(RunnerHarness):
     """The one race that makes "exit when empty" safe or unsafe."""
 
     def test_a_job_queued_as_the_runner_exits_is_not_dropped(self):
-        # Enqueue repeatedly around the moment the runner decides to leave. The
-        # runner re-checks the queue after releasing its lock precisely so that
-        # a job landing in this window is still picked up.
+        # bbb lands in queue/ at the one moment that matters: after the runner
+        # has seen an empty queue, before its lock is gone. An exported rm
+        # does the move as the runner calls "rm -rf lock", so the same runner
+        # must notice bbb on its second look, with no restart to cover for it.
         self.enqueue("aaa", "exit 0")
-        process = self.start_runner()
-        self.wait_for(lambda: self.listing().get("aaa") == "done", what="aaa to finish")
+        entry = self.enqueue("bbb", f"touch {self.marker('ran')}", staged=True)
+        staged = os.path.join(self.dir, "tmp", entry)
+        env = dict(os.environ)
+        env["BASH_FUNC_rm%%"] = (
+            '() { if [ "$1" = -rf ] && [ "$2" = lock ] && [ -f tmp/' + entry + " ]; "
+            "then mv tmp/" + entry + " queue/" + entry + '; fi; command rm "$@"; }'
+        )
+        process = self.start_runner(env=env)
 
-        entry = self.enqueue("bbb", f"touch {self.marker('ran')}")
-
-        if process.poll() is None:
-            self.wait_for(
-                lambda: self.status(entry) == "0" or process.poll() is not None,
-                what="bbb to run or the runner to leave",
-            )
-        if self.status(entry) != "0":
-            # The runner had already gone; the plugin's own "ensure a runner is
-            # up" step is what covers this half, so simulate it.
-            self.start_runner()
+        self.wait_for(
+            lambda: not os.path.exists(staged) or process.poll() is not None,
+            what="the runner to release its lock",
+        )
+        if os.path.exists(staged):
+            self.skipTest("this bash does not import exported functions")
         self.wait_for(lambda: self.status(entry) == "0", what="bbb to run")
+        self.assertTrue(os.path.exists(self.marker("ran")))
 
     def test_the_lock_is_released_on_exit(self):
         self.enqueue("aaa", "exit 0")

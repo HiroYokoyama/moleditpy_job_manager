@@ -21,6 +21,7 @@ record is attacker-controlled once the user opens one.
 import csv
 import json
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -138,6 +139,7 @@ class TestTheHelperQueueEntryCannotCarryACommand(unittest.TestCase):
 class TestDownloadsStayInTheirDirectory(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="download_safety_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         # Nested so that "../.." from the download directory still lands inside
         # this test's own temp tree, never in the shared temp directory.
         self.local = os.path.join(self.tmp, "a", "b", "results")
@@ -233,6 +235,7 @@ class TestWorkingCopiesStayOutOfTheSharedTempDirectory(unittest.TestCase):
 
     def test_the_cache_is_under_the_data_directory(self):
         tmp = tempfile.mkdtemp(prefix="workdirs_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         store = JobStore(tmp)
 
         path = store.cache_dir("a1b2c3d4", create=True)
@@ -243,6 +246,7 @@ class TestWorkingCopiesStayOutOfTheSharedTempDirectory(unittest.TestCase):
 
     def test_a_crafted_job_id_cannot_climb_out(self):
         tmp = tempfile.mkdtemp(prefix="workdirs_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         store = JobStore(tmp)
 
         path = os.path.abspath(store.cache_dir("../../../etc"))
@@ -253,6 +257,7 @@ class TestWorkingCopiesStayOutOfTheSharedTempDirectory(unittest.TestCase):
         from job_manager import structure_relay
 
         tmp = tempfile.mkdtemp(prefix="relaysrc_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         source = os.path.join(tmp, "run.inp")
         with open(source, "w", encoding="utf-8") as handle:
             handle.write("%oldchk=[prevfile:.chk]\n")
@@ -268,6 +273,7 @@ class TestAnExportedCsvIsNotAProgram(unittest.TestCase):
 
     def test_a_formula_cell_is_written_as_text(self):
         tmp = tempfile.mkdtemp(prefix="csvexport_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         store = JobStore(tmp)
         store.add_job(Job(id="j1", name="=1+1", command="@SUM(A1)", last_error="-2+3"))
         target = os.path.join(tmp, "jobs.csv")
@@ -291,6 +297,7 @@ class TestTheClientOnlySendsItsTokenToThisMachine(unittest.TestCase):
 
     def write_endpoint(self, url: str) -> str:
         tmp = tempfile.mkdtemp(prefix="endpoint_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with open(os.path.join(tmp, "api.json"), "w", encoding="utf-8") as handle:
             json.dump({"url": url, "token": "secret"}, handle)
         return tmp
@@ -316,6 +323,7 @@ class TestOpeningAJobListCannotLeakSecrets(unittest.TestCase):
 
     def test_a_job_file_carries_no_host_or_password(self):
         tmp = tempfile.mkdtemp(prefix="joblist_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         store = JobStore(tmp)
         store.add_job(Job(id="j1", name="a", preset=SubmitPreset().to_dict()))
         from job_manager.job_database import read_document

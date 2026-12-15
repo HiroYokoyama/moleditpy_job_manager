@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_COMMIT = "5d343542257ce0c67012908f5f51890ebb01e023"
+SOURCE_COMMIT = "45c9a7412dcfe40ae5d792111045dd96ad7a94c0"
 FILES = ("trust.py", "connection.py", "client.py", "credentials.py", "files.py", "errors.py")
 
 

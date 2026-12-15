@@ -3,9 +3,9 @@
 Binds 127.0.0.1 and nothing else. Reaching it from a phone or from a laptop
 somewhere else is ``tailscale serve``'s job::
 
-    tailscale serve --bg 8770
+    tailscale serve --bg --https=8770 8770
 
-which puts the same page on ``https://<machine>.<tailnet>.ts.net/`` with
+which puts the same page on ``https://<machine>.<tailnet>.ts.net:8770/`` with
 Tailscale's own identity in front of it. Keeping the exposure there rather
 than here is the whole point: this process never has to bind a routable
 address, never has to decide whose certificate to trust, and never has to
@@ -30,6 +30,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, Optional
@@ -211,9 +212,19 @@ TOUCH_ICON_PNG_B64 = (
 )
 
 
+_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+def _serve_args(port: int) -> "list[str]":
+    # Its own HTTPS port, not the default 443 at "/": a Job Server on the same
+    # machine is published there, and a plain `serve --bg <port>` replaced it
+    # without a word, taking the server off the tailnet.
+    return ["serve", "--bg", f"--https={int(port)}", str(int(port))]
+
+
 def tailscale_command(port: int) -> str:
     """The command that puts this port on the tailnet."""
-    return f"tailscale serve --bg {int(port)}"
+    return "tailscale " + " ".join(_serve_args(port))
 
 
 def tailscale_available() -> bool:
@@ -243,6 +254,12 @@ def _run_tailscale(*args: str, timeout: int = 20) -> "tuple[bool, str]":
             # It then waited for an answer nobody could see it wanting, and
             # the only symptom was "Tailscale did not answer in time".
             stdin=subprocess.DEVNULL,
+            # The CLI writes UTF-8 whatever the locale. Read as cp932 on a
+            # Japanese Windows, a display name in `status --json` raised
+            # UnicodeDecodeError out of every Run.
+            encoding="utf-8",
+            errors="replace",
+            creationflags=_NO_WINDOW,
         )
     except subprocess.TimeoutExpired:
         return False, "Tailscale did not answer in time."
@@ -314,16 +331,33 @@ def serve_on_tailnet(port: int) -> "tuple[bool, str]":
     # Longer than the rest: the first serve on a machine provisions a
     # certificate, which is a round trip to Let's Encrypt rather than a local
     # call to the daemon.
-    return _run_tailscale("serve", "--bg", str(int(port)), timeout=90)
+    return _run_tailscale(*_serve_args(port), timeout=90)
 
 
-def stop_serving_on_tailnet() -> "tuple[bool, str]":
-    """Withdraw whatever this machine is serving.
+def stop_serving_on_tailnet(port: int) -> "tuple[bool, str]":
+    """Withdraw what :func:`serve_on_tailnet` published for ``port``, and only that.
 
     Offered beside the publish button on purpose: an exposure that is one
-    click to switch on and a manual search to switch off is a trap.
+    click to switch on and a manual search to switch off is a trap. Not
+    ``serve reset``, which also withdrew whatever else this machine serves.
     """
-    return _run_tailscale("serve", "reset")
+    return _run_tailscale("serve", f"--https={int(port)}", "off")
+
+
+def served_on_tailnet(port: int) -> bool:
+    """Whether Tailscale is publishing ``port``'s HTTPS listener right now.
+
+    Asked rather than remembered, so Unpublish is still offered after the
+    window that published it was closed, or the server was stopped.
+    """
+    ok, output = _run_tailscale("serve", "status", "--json", timeout=10)
+    if not ok or not output:
+        return False
+    try:
+        tcp = json.loads(output).get("TCP") or {}
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(tcp, dict) and str(int(port)) in tcp
 
 
 class _Server(BoundedServerMixin, ThreadingHTTPServer):
@@ -508,7 +542,8 @@ class WebMonitorServer:
     def tailscale_url(self, machine: str = "") -> str:
         """What the same page looks like once ``tailscale serve`` is on."""
         name = machine or "<machine>.<tailnet>.ts.net"
-        return f"https://{name}/?token={self._token}"
+        port = f":{self._port}" if self._port else ""
+        return f"https://{name}{port}/?token={self._token}"
 
     # --- data ---------------------------------------------------------------
 
@@ -846,6 +881,7 @@ __all__ = [
     "read_web_token",
     "web_token_path",
     "serve_on_tailnet",
+    "served_on_tailnet",
     "stop_serving_on_tailnet",
     "tailnet_https_ready",
     "tailscale_available",

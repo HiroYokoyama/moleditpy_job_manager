@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -39,6 +40,7 @@ from .test_poller import SyncPool  # noqa: E402
 class DialogTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="dialogs_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = JobStore(self.tmp)
         self.store.set_pref("download_root", os.path.join(self.tmp, "dl"))
         self.host = make_host()
@@ -94,6 +96,7 @@ class TestPickPrimaryResult(unittest.TestCase):
 class TestOpenInHost(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="openhost_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.path = os.path.join(self.tmp, "mol.out")
         with open(self.path, "w", encoding="utf-8") as handle:
             handle.write("x")
@@ -1439,8 +1442,9 @@ class TestExportAndClearButtons(DialogTestCase):
 
     def test_cancelling_the_file_dialog_writes_nothing(self):
         with patch("job_manager.jobs_dialog.QFileDialog.getSaveFileName", return_value=("", "")):
-            self.dialog._export(".json")
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "cancelled.json")))
+            with patch.object(JobStore, "export_jobs") as exported:
+                self.dialog._export(".json")
+        exported.assert_not_called()
 
     def test_exporting_an_empty_list_says_so_instead_of_writing(self):
         self.store.jobs = {}
@@ -1951,10 +1955,6 @@ class TestCommandTemplateDropdown(DialogTestCase):
         self.assertEqual(self.dialog.txt_command.text(), "")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestJobDetails(DialogTestCase):
     """The record, and the four settings that still decide what happens next."""
 
@@ -2434,3 +2434,7 @@ class TestClosingADirtyHostProfileAsksOnce(DialogTestCase):
         self.dialog._save_current()
         self.assertEqual(self.answer(QMessageBox.StandardButton.Discard), 0)
         self.assertFalse(self.dialog.isVisible())
+
+
+if __name__ == "__main__":
+    unittest.main()

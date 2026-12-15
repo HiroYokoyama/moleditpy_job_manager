@@ -172,10 +172,6 @@ class TestJob(unittest.TestCase):
         self.assertEqual(Job.from_dict(job.to_dict()), job)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAMalformedRecordKeepsItsDefaults(unittest.TestCase):
     """A job list can come from anywhere; a wrong type must not travel on."""
 
@@ -218,3 +214,7 @@ class TestAMalformedRecordKeepsItsDefaults(unittest.TestCase):
         self.assertEqual(HostProfile.from_dict({"port": 10**40}).port, 22)
         self.assertEqual(SubmitPreset.from_dict({"cpus_per_task": 10**40}).cpus_per_task, 1)
         self.assertEqual(Job.from_dict({"rc": 0xC0000005}).rc, 0xC0000005)
+
+
+if __name__ == "__main__":
+    unittest.main()

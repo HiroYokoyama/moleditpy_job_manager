@@ -71,6 +71,9 @@ class ApiDialog(QDialog):
             "A port already in use is not an error: the API takes a free one "
             "instead, and clients that discover it are unaffected."
         )
+        # Only a finished entry: typing 12000 passed through 1200 on the way,
+        # and the API was restarted on that port first.
+        self.spin_port.setKeyboardTracking(False)
         self.spin_port.valueChanged.connect(self._on_port_changed)
         port_row.addWidget(self.spin_port)
         port_row.addStretch(1)
