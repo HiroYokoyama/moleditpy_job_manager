@@ -67,7 +67,7 @@ POSIX_COMMAND = (
     "if [ -r /proc/loadavg ]; then "
     "echo loadavg=$(cut -d' ' -f1-3 /proc/loadavg); "
     "else "
-    "echo loadavg=$(uptime 2>/dev/null | sed -n 's/.*load averages*:[ ]*//p' | tr -d ','); "
+    "echo loadavg=$(LC_ALL=C uptime 2>/dev/null | sed -n 's/.*load averages*:[ ]*//p' | tr -d ','); "
     "fi; "
     'if [ -n "$inst" ]; then echo load=$inst; fi; '
     # MemAvailable is the honest number -- it counts reclaimable cache, which
