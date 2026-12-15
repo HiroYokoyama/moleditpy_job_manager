@@ -115,11 +115,15 @@ class TestAHostThatIsNotSampled(HostMonitorTestCase):
         self.assertEqual(entry["load_fraction"], 0.0)
 
     def test_switching_it_off_rebuilds_the_cards(self):
+        from job_manager.host_monitor import NOT_SAMPLED
+
         dialog = self.monitor()
+        self.assertNotEqual(dialog.cards[self.host.id].lbl_state.text(), NOT_SAMPLED)
         self.host.monitor_usage = False
         self.store.add_host(self.host)
         dialog._sample_all()
         self.assertNotIn(self.host.id, [host.id for host in dialog.sampler.hosts()])
+        self.assertEqual(dialog.cards[self.host.id].lbl_state.text(), NOT_SAMPLED)
 
     def test_the_other_hosts_are_still_sampled(self):
         self.monitor()
