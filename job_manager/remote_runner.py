@@ -871,19 +871,24 @@ def release_command(directory: str, entry: str) -> str:
     predecessor leaves no exit code at all -- so without this, cancelling the
     middle job of a chain quietly killed the rest of it.
 
-    The header is rewritten in place, through a temp file: ``sed -i`` needs an
-    argument on BSD and macOS and none on GNU, and there is no spelling that
-    works on both.
+    The release is an ``after_any/`` marker beside the entry, never a rewrite
+    of it: rewriting a queued script raced the runner's claim, and a claim
+    landing between the read and the write left the job both running and
+    back in ``queue/``, to be run a second time. Only a live helper older
+    than the marker still gets its header rewritten, since it reads nothing
+    else; ``sed -i`` is avoided there because it needs an argument on BSD and
+    macOS and none on GNU.
     """
     entry = require_entry(entry)
     return (
         f"cd {quote(directory)} 2>/dev/null || exit 0; "
-        # Held files may be released concurrently. A metadata override avoids
-        # recreating a second script at the old path after that atomic move.
-        f'if [ -f "held/{entry}" ]; then mkdir -p after_any && touch "after_any/{entry}" && echo released; exit; fi; '
-        f'f="queue/{entry}"; [ -f "$f" ] || exit 0; '
+        f'{{ [ -f "held/{entry}" ] || [ -f "queue/{entry}" ]; }} || exit 0; '
+        f'mkdir -p after_any && touch "after_any/{entry}" || exit 1; '
+        f'p=$(cat lock/pid 2>/dev/null); f="queue/{entry}"; '
+        'if [ -f "$f" ] && [ -n "$p" ] && kill -0 "$p" 2>/dev/null && '
+        '[ "$(cat lock/features 2>/dev/null)" != holds1 ]; then '
         f'sed \'s|^{REQUIRE_SUCCESS_TAG} .*|{REQUIRE_SUCCESS_TAG} 0|\' "$f" > "tmp/{entry}" '
-        f'&& mv "tmp/{entry}" "$f" && echo released'
+        f'&& mv "tmp/{entry}" "$f"; fi; echo released'
     )
 
 

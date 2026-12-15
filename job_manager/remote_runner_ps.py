@@ -683,21 +683,30 @@ def cancel_command(directory: str, entry: str) -> str:
 
 
 def release_command(directory: str, entry: str) -> str:
-    """The PowerShell half of :func:`remote_runner.release_command`."""
+    """The PowerShell half of :func:`remote_runner.release_command`.
+
+    The header is rewritten only for a live helper older than the marker, and
+    then as UTF-8 with a BOM, which Windows PowerShell 5.1 reads back intact;
+    ASCII turned a non-ASCII job directory into question marks.
+    """
     entry = require_entry(entry)
     quoted = ps_quote(directory)
+    held = ps_quote(_join("held", entry))
     queued = ps_quote(_join("queue", entry))
     tag = ps_quote(REQUIRE_SUCCESS_TAG)
     return (
         f"Set-Location -LiteralPath {quoted}; "
-        f"if (Test-Path -LiteralPath {ps_quote(_join('held', entry))}) {{ "
+        f"if (-not ((Test-Path -LiteralPath {held}) -or (Test-Path -LiteralPath {queued}))) {{ exit 0 }}; "
         "[IO.Directory]::CreateDirectory((Join-Path (Get-Location).Path 'after_any')) | Out-Null; "
-        f"[IO.File]::WriteAllText((Join-Path (Get-Location).Path {ps_quote(_join('after_any', entry))}), '1'); 'released'; exit 0 }}; "
-        f"if (-not (Test-Path -LiteralPath {queued})) {{ exit 0 }}; "
+        f"[IO.File]::WriteAllText((Join-Path (Get-Location).Path {ps_quote(_join('after_any', entry))}), '1'); "
+        "$helperPid = Get-Content -LiteralPath 'lock\\pid' -ErrorAction SilentlyContinue | Select-Object -First 1; "
+        "$features = Get-Content -LiteralPath 'lock\\features' -ErrorAction SilentlyContinue | Select-Object -First 1; "
+        f"if ((Test-Path -LiteralPath {queued}) -and $helperPid -match '^\\d+$' -and "
+        "(Get-Process -Id ([int]$helperPid) -ErrorAction SilentlyContinue) -and $features -ne 'holds1') { "
         f"$lines = Get-Content -LiteralPath {queued}; "
         f"$lines = $lines | ForEach-Object {{ if ($_ -like ({tag} + '*')) "
         f"{{ {tag} + ' 0' }} else {{ $_ }} }}; "
-        f"Set-Content -LiteralPath {queued} -Value $lines -Encoding ascii; "
+        f"Set-Content -LiteralPath {queued} -Value $lines -Encoding UTF8 }}; "
         "'released'"
     )
 

@@ -30,6 +30,7 @@ from job_manager.remote_runner import (
     SUBDIRS,
     build_job_script,
     build_runner_script,
+    cancel_command,
     entry_name,
     is_paused_command,
     next_sequence,
@@ -37,6 +38,7 @@ from job_manager.remote_runner import (
     parse_listing,
     pause_command,
     prepare_command,
+    release_command,
 )
 
 from .bash_support import bash_path, find_bash
@@ -420,6 +422,54 @@ class TestDependencies(RunnerHarness):
 
         self.wait_for(lambda: self.status(entry) == STATUS_BLOCKED, what="bbb blocked")
         self.wait_for(lambda: process.poll() is not None, what="the runner to exit")
+
+
+@needs_bash
+class TestReleasingADependent(RunnerHarness):
+    """Cancel one job of a chain and keep the ones behind it."""
+
+    def output(self, command: str) -> str:
+        command = command.replace(self.tmp, bash_path(self.tmp))
+        result = subprocess.run([BASH, "-lc", command], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_a_release_marks_the_job_and_leaves_its_script_alone(self):
+        # Rewriting the queued script raced the runner's claim: a claim between
+        # the read and the write left the job running *and* back in queue/.
+        first = self.enqueue("aaa", "exit 0")
+        second = self.enqueue("bbb", f"touch {self.marker('ran')}", after="aaa")
+        queued = os.path.join(self.dir, "queue", second)
+        with open(queued, "rb") as handle:
+            original = handle.read()
+
+        self.assertEqual(self.output(release_command(self.dir, second)), "released")
+        self.assertEqual(self.output(cancel_command(self.dir, first)), "dequeued")
+
+        with open(queued, "rb") as handle:
+            self.assertEqual(handle.read(), original)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "after_any", second)))
+        self.start_runner()
+        self.wait_for(lambda: self.status(second) == "0", what="the released job to run")
+
+    def test_a_live_older_helper_still_has_the_header_rewritten(self):
+        # It predates the marker and reads only the header.
+        self.enqueue("aaa", "exit 0")
+        second = self.enqueue("bbb", "exit 0", after="aaa")
+        os.makedirs(os.path.join(self.dir, "lock"), exist_ok=True)
+        lock_pid = bash_path(os.path.join(self.dir, "lock", "pid"))
+
+        self.output(f"echo $$ > {shlex.quote(lock_pid)}; " + release_command(self.dir, second))
+
+        with open(os.path.join(self.dir, "queue", second), encoding="utf-8") as handle:
+            self.assertIn("# moleditpy-require-success: 0", handle.read())
+
+    def test_a_job_no_longer_waiting_is_not_reported_released(self):
+        entry = self.enqueue("aaa", "exit 0")
+        os.replace(os.path.join(self.dir, "queue", entry), os.path.join(self.dir, "running", entry))
+
+        self.assertEqual(self.output(release_command(self.dir, entry)), "")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "after_any", entry)))
 
 
 @needs_bash

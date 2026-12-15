@@ -536,9 +536,12 @@ class JobService(QObject):
             transport = self.transport_for(host)
             try:
                 if host.uses_remote_runner:
-                    cancel_in_runner(transport, host, job)
+                    # Released before the cancel: a helper pass landing between
+                    # the two saw a predecessor that ended without exit code 0
+                    # and set the dependents aside for good.
                     for dependent in dependents:
                         release_in_runner(transport, host, dependent)
+                    cancel_in_runner(transport, host, job)
                 else:
                     cancel_job(transport, host, job)
             finally:
