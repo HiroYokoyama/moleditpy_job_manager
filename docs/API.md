@@ -111,6 +111,21 @@ if final["state"] == "DONE":
     paths = client.download(final["id"], wait=True)["files"]
 ```
 
+Several files go up with one job, and they keep the order they are listed in:
+`{1}`, `{2}`, ... name them in that order, `{input}` is the first and `{all}` is
+every one of them. This holds for SSH, helper and Job Server hosts alike.
+
+```python
+job = client.submit(
+    host="mycluster",
+    files=["opt.inp", "guess.gbw", "basis.txt"],
+    command="prog {1} --restart {2} --basis {3}",
+)
+```
+
+`moleditpy-job submit --host mycluster --command "prog {1} --restart {2}" opt.inp guess.gbw`
+does the same from a shell. `GET /ping` states this in `files_order`.
+
 `wait()` asks MoleditPy, not the cluster, so a short interval here costs the
 cluster nothing — the plugin still polls the queue on its own schedule.
 
@@ -360,7 +375,7 @@ somebody's input by accident is worse than an error.
 | Field | Meaning |
 |---|---|
 | `host` | Host id, or its name as shown in the Hosts dialog |
-| `files` | Local input files to upload; the first is what `{input}` names |
+| `files` | Local input files to upload with this one job, in order: `{1}` `{2}` ... name them as listed, and the first is what `{input}` names |
 | `command` | The command line. `{input}`, `{stem}`, `{1}` `{2}` ..., `{all}` are substituted |
 | `preset` | A saved preset on that host, by name or id, instead of the fields below |
 | `name` | Job name; defaults to the input's filename |

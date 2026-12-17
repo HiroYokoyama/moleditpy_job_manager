@@ -203,6 +203,13 @@ class TestSubmit(unittest.TestCase):
         job = self.submit(files=[self.input_path, second])
         self.assertIn("orca mol.inp", job.command)
 
+    def test_numbered_files_follow_the_order_given_not_the_names(self):
+        restart = _write(self.tmp, "a_guess.gbw")
+        basis = _write(self.tmp, "b_basis.txt")
+        self.preset.command_template = "prog {1} --restart {2} --basis {3}"
+        job = self.submit(files=[self.input_path, restart, basis])
+        self.assertIn("prog mol.inp --restart a_guess.gbw --basis b_basis.txt", job.command)
+
     def test_no_files_is_allowed_but_no_command_is_not(self):
         # A command-only job is a real job; a job with nothing to run is not.
         # See tests/test_command_only.py for what the former does.

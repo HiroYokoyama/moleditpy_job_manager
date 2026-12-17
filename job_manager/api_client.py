@@ -13,6 +13,12 @@ MoleditPy installed, or Qt, or the plugin itself.
     final = client.wait(job["id"])        # blocks until the queue is done
     client.download(final["id"], wait=True)
 
+Several files go up with one job, in the order given, so ``{1}`` ``{2}`` ...
+name them as listed (``{input}`` is ``{1}``)::
+
+    client.submit(host="mycluster", files=["opt.inp", "guess.gbw"],
+                  command="prog {1} --restart {2}")
+
 From a shell:
 
     python -m job_manager.api_client submit --host mycluster \\
@@ -442,7 +448,12 @@ def build_parser(prog: str = "moleditpy-job") -> argparse.ArgumentParser:
     show.add_argument("job_id")
 
     submit = sub.add_parser("submit", help="Submit a job")
-    submit.add_argument("files", nargs="*", help="Input files to upload")
+    submit.add_argument(
+        "files",
+        nargs="*",
+        help="Input files to upload, all with one job and in this order: "
+        "{1} {2} ... name them as listed, {input} is the first",
+    )
     submit.add_argument("--host", required=True, help="Host name or id")
     submit.add_argument("--command", default="", help="Command line, e.g. 'prog {input}'")
     submit.add_argument("--preset", default="", help="A saved preset on that host")

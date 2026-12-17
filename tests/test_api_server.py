@@ -174,6 +174,26 @@ class TestTheRoundTrip(ServerTestCase):
         self.assertIn(payload["job"]["id"], self.store.jobs)
         self.assertEqual(self.service.submitted[0][3], [self.input_path])
 
+    def test_several_files_reach_the_job_in_the_order_they_were_sent(self):
+        # {1} {2} ... are positional, so a reorder would swap a restart file
+        # with the input without any error.
+        paths = []
+        for name in ("z_opt.inp", "a_guess.gbw", "m_basis.txt"):
+            path = os.path.join(self.directory, name)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("x\n")
+            paths.append(path)
+        body = self.submit_body(files=paths, command="prog {1} --restart {2} --basis {3}")
+        status, _ = self.call("POST", "/jobs", body=body)
+        self.assertEqual(status, 202)
+        self.assertEqual(self.service.submitted[0][3], paths)
+
+    def test_ping_says_files_keep_their_order(self):
+        status, payload = self.call("GET", "/ping")
+        self.assertEqual(status, 200)
+        self.assertIn("kept", payload["files_order"])
+        self.assertIn("{1}", payload["command_placeholders"])
+
     def test_a_bad_submission_is_a_400_with_a_sentence_not_a_traceback(self):
         status, payload = self.call("POST", "/jobs", body=self.submit_body(host="nowhere"))
         self.assertEqual(status, 404)

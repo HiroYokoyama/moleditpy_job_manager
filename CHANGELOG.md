@@ -6,8 +6,15 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
-## 3.22.6 — 2026-12-17
+## 3.23.0 — 2026-12-17
 
+- The API states that several input files go up with one job and keep the
+  order they are sent in, so `{1}` `{2}` ... name them as listed and
+  `{input}` is the first. `GET /ping` reports it in `files_order` and
+  `command_placeholders`, and `docs/API.md`, the client's docstring and
+  `moleditpy-job submit --help` show a multi-file example. A script or AI
+  agent reading only the single-file examples concluded multi-file
+  submission was not possible.
 - A job being submitted was numbered No. 1 in the job monitor while its
   files uploaded, then jumped to the end of the list once the scheduler
   accepted it. It is now numbered last from the start.

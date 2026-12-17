@@ -325,6 +325,10 @@ class JobApi:
                     "relay_filenames",
                 }
             ),
+            # Callers (scripts, AI agents) read this to learn that several
+            # files go up with one job and keep the order they were sent in.
+            "files_order": "kept: {1} {2} ... name 'files' in the order given; {input} is the first",
+            "command_placeholders": ["{input}", "{stem}", "{1}", "{2}", "...", "{all}"],
         }
 
     def hosts(self) -> Dict[str, Any]:
