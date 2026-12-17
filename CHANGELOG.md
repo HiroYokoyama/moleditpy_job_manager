@@ -6,6 +6,12 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.22.6 — 2026-12-17
+
+- A job being submitted was numbered No. 1 in the job monitor while its
+  files uploaded, then jumped to the end of the list once the scheduler
+  accepted it. It is now numbered last from the start.
+
 ## 3.22.5 — 2026-12-15
 
 - **Wrong results:** with a chain or slot limit in force, a job relaying

@@ -88,3 +88,15 @@ def test_settings_schema_is_unchanged(tmp_path):
     store = JobStore(str(tmp_path))
     store.save_settings()
     assert json.loads(Path(store.settings_path).read_text(encoding="utf-8"))["version"] == 1
+
+
+def test_a_job_still_uploading_is_numbered_after_the_submitted_ones():
+    from job_manager.models import assign_job_numbers
+
+    older = Job(id="older", submitted_at=10, updated_at=10)
+    uploading = Job(id="uploading", submitted_at=0, updated_at=30)
+    assign_job_numbers([older, uploading])
+    assert (older.number, uploading.number) == (1, 2)
+    uploading.submitted_at = 31
+    assign_job_numbers([older, uploading])
+    assert (older.number, uploading.number) == (1, 2)

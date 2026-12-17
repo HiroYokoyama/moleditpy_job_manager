@@ -730,7 +730,11 @@ class Job:
 
 def assign_job_numbers(jobs: List[Job]) -> None:
     """Number a list chronologically in memory, without writing its file."""
-    for number, job in enumerate(sorted(jobs, key=lambda job: (job.submitted_at, job.id)), start=1):
+    # A job still uploading has submitted_at 0: keyed on that alone it was
+    # numbered 1, then renumbered last once the scheduler accepted it.
+    for number, job in enumerate(
+        sorted(jobs, key=lambda job: (job.submitted_at or job.updated_at, job.id)), start=1
+    ):
         job.number = number
 
 
