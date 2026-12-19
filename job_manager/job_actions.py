@@ -178,6 +178,12 @@ def create_job_actions(parent, callbacks):
             "Change a waiting job's priority. Higher numbers run first.",
         ),
         (
+            "dependency",
+            "Change After Job...",
+            callbacks["_dependency_selected"],
+            "Change or clear which earlier job this waiting Job Server job waits for.",
+        ),
+        (
             "note",
             "Edit Note...",
             callbacks["_note_selected"],
@@ -216,6 +222,7 @@ def create_job_actions(parent, callbacks):
             "resubmit",
             "force",
             "priority",
+            "dependency",
             "hold",
             "release",
             "recheck",

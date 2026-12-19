@@ -147,3 +147,52 @@ def test_service_set_dependency_updates_store_and_rejects_cycles(tmp_path, monke
     # Running jobs cannot change dependency.
     j1.state = STATE_RUNNING
     assert "Only waiting jobs" in service.dependency_refusal(j1)
+
+
+def test_jobs_dialog_dependency_action_opens_dialog_and_calls_service(tmp_path, monkeypatch, qapp):
+    from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog
+    from job_manager.jobs_dialog import JobsDialog
+
+    store = JobStore(tmp_path)
+    host = _make_server_host(store)
+    j1 = _make_job(host, "j1", "uuid-1", name="opt", state=STATE_RUNNING)
+    j2 = _make_job(host, "j2", "uuid-2", name="freq", state=STATE_PENDING)
+    store.jobs[j1.id] = j1
+    store.jobs[j2.id] = j2
+
+    service = JobService(store)
+    dialog = JobsDialog(service)
+    try:
+        assert "dependency" in dialog.job_actions
+        assert dialog.job_actions["dependency"] in dialog._job_menu_actions
+
+        monkeypatch.setattr(dialog, "selected_job", lambda: j2)
+        monkeypatch.setattr(dialog, "_has_credentials", lambda _job: True)
+        dialog._update_actions()
+        assert dialog.job_actions["dependency"].isEnabled()
+
+        recorded = []
+        monkeypatch.setattr(
+            service,
+            "set_dependency",
+            lambda job, after_job, chain_any=False, on_done=None, on_error=None, owner=None: (
+                recorded.append((job.id, after_job.id if after_job else "", chain_any)),
+                on_done(job, True) if on_done else None,
+            ),
+        )
+
+        def fake_exec(dlg):
+            combo = dlg.findChild(QComboBox)
+            checkbox = dlg.findChild(QCheckBox)
+            assert combo is not None and checkbox is not None
+            assert not checkbox.isEnabled()
+            combo.setCurrentIndex(1)
+            assert checkbox.isEnabled()
+            checkbox.setChecked(True)
+            return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(QDialog, "exec", fake_exec)
+        dialog._dependency_selected()
+        assert recorded == [("j2", "j1", True)]
+    finally:
+        dialog.close()
