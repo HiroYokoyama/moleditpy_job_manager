@@ -241,6 +241,7 @@ class JobsDialog(QDialog):
             "_convert_job_list": self._convert_job_list,
             "_force_selected": self._force_selected,
             "_priority_selected": self._priority_selected,
+            "_dependency_selected": self._dependency_selected,
             "_note_selected": self._note_selected,
             "_hold_selected": self._hold_selected,
             "_release_selected": self._release_selected,
@@ -584,6 +585,7 @@ class JobsDialog(QDialog):
             "clear": not archived,
             "force": bool(live and job and not self.service.force_refusal(job)),
             "priority": bool(live and job and not self.service.priority_refusal(job)),
+            "dependency": bool(live and job and not self.service.dependency_refusal(job)),
             "note": bool(live and job),
             "hold": bool(live and job and not self.service.hold_refusal(job, True)),
             "release": bool(live and job and not self.service.hold_refusal(job, False)),
@@ -949,6 +951,87 @@ class JobsDialog(QDialog):
         )
         if accepted:
             self.service.set_priority(job, value, owner=self)
+
+    def _dependency_selected(self) -> None:
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QDialogButtonBox, QFormLayout, QLabel
+
+        job = self.selected_job()
+        if job is None:
+            return
+        if self.service.dependency_refusal(job) or not self._has_credentials(job):
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Change After Job")
+        form = QFormLayout(dialog)
+        hint = QLabel(
+            f"Wait for another job on {job.host_name} to finish before '{job.name}' starts. "
+            "Choose None to clear the dependency."
+        )
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        selector = QComboBox(dialog)
+        selector.addItem("(None — start without waiting)", "")
+        candidates = sorted(
+            (
+                other
+                for other in self.service.store.jobs.values()
+                if other.id != job.id
+                and other.host_id == job.host_id
+                and (other.server_job_id or other.remote_job_id)
+            ),
+            key=lambda item: (item.submitted_at or item.updated_at or 0.0, item.id),
+            reverse=True,
+        )
+        selected_index = 0
+        for other in candidates:
+            label = f"{other.name} ({other.state}) — {other.id}"
+            selector.addItem(label, other.id)
+            if other.id == job.after_job_id:
+                selected_index = selector.count() - 1
+        selector.setCurrentIndex(selected_index)
+        form.addRow("After job", selector)
+        chain_any = QCheckBox("Continue even if the earlier job fails", dialog)
+        chain_any.setChecked(bool(job.chain_any) if selected_index > 0 else False)
+
+        def sync_chain():
+            has_after = bool(selector.currentData())
+            chain_any.setEnabled(has_after)
+            if not has_after:
+                chain_any.setChecked(False)
+
+        selector.currentIndexChanged.connect(lambda _index: sync_chain())
+        sync_chain()
+        form.addRow("", chain_any)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            parent=dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen_id = str(selector.currentData() or "")
+        after_job = self.service.store.jobs.get(chosen_id) if chosen_id else None
+        self._set_action_busy("dependency", True)
+
+        def done(_current, updated):
+            self._set_action_busy("dependency", False)
+            if not updated:
+                self._append_message("The job is no longer waiting in the queue")
+
+        def failed(message):
+            self._set_action_busy("dependency", False)
+            self._append_message(message)
+
+        self.service.set_dependency(
+            job,
+            after_job,
+            bool(chain_any.isChecked()) if after_job is not None else False,
+            on_done=done,
+            on_error=failed,
+            owner=self,
+        )
 
     def _force_selected(self) -> None:
         """Start the selected waiting job now, ahead of its host's queue."""

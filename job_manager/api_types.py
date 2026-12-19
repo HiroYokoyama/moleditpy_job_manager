@@ -90,6 +90,7 @@ ROUTES = (
     ("GET", "/jobs/{id}/files", "list its remote directory"),
     ("POST", "/jobs/{id}/force", "start a waiting helper or Job Server job now, past the queue"),
     ("POST", "/jobs/{id}/priority", "set a waiting helper or Job Server job's numeric priority"),
+    ("POST", "/jobs/{id}/dependency", "change or clear a waiting Job Server job's After job"),
     ("POST", "/jobs/{id}/hold", "manually hold a waiting helper or Job Server job"),
     ("POST", "/jobs/{id}/release", "release a manual hold; preserve After conditions"),
     ("POST", "/jobs/{id}/recheck", "look again at a LOST job"),

@@ -6,6 +6,17 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.0 — 2026-12-20
+
+- Waiting Job Server jobs can change or clear their `After job` dependency
+  (including `chain_any`) after submission. Requires Job Server 1.13.0 or
+  later (`edit_dependencies` capability); older servers show an update hint.
+  - Monitor: `Change After Job...` in the Jobs right-click context menu and
+    job actions menu.
+  - API & CLI: `POST /api/v1/jobs/{id}/dependency`,
+    `JobApiClient.set_dependency(...)`, and `after <job_id> [after_job] [--chain-any]`.
+  - Polling syncs `after_job` / `chain_any` changes made on the server.
+
 ## 3.23.0 — 2026-12-17
 
 - The API states that several input files go up with one job and keep the
