@@ -761,6 +761,11 @@ class JobServerBackend:
                     entry = history_entry("note", note=note, source="Job Server")
                     job.note_history = [*(job.note_history or []), entry][-500:]
                 job.note = note
+            if "after_job" in spec:
+                remote_after = str(spec.get("after_job") or "")
+                job.chain_any = bool(spec.get("chain_any", False)) if remote_after else False
+                if not remote_after:
+                    job.after_job_id = ""
             job.last_server_state = remote["state"]
             state = (
                 "HELD"
@@ -829,6 +834,44 @@ class JobServerBackend:
                     "This job no longer exists on the Job Server, so its note cannot change there"
                 ) from exc
             raise
+
+    def set_dependency(self, job, after_server_job_id, chain_any=False):
+        from .job_server_client.client import ClientError
+
+        after_value = str(after_server_job_id or "").strip() or None
+        body = {
+            "after_job": after_value,
+            "chain_any": bool(chain_any) if after_value else False,
+        }
+        try:
+            self.client.request("POST", f"/jobs/{job.remote_job_id}/dependency", body)
+        except ClientError as exc:
+            if exc.status == 409:
+                return False
+            if exc.status in (404, 405):
+                payload = exc.body if isinstance(exc.body, dict) else {}
+                code = payload.get("code")
+                if code == "job_missing":
+                    raise ValueError(
+                        "This job no longer exists on the Job Server, so its dependency cannot change"
+                    ) from exc
+                if code == "dependency_missing":
+                    raise ValueError(
+                        "The selected predecessor job was not found on the Job Server"
+                    ) from exc
+                if "edit_dependencies" not in self._features():
+                    raise ValueError(
+                        "This Job Server is too old to edit dependencies; update it to a newer release"
+                    ) from exc
+                raise ValueError(str(exc)) from exc
+            if exc.status == 422:
+                raise ValueError(str(exc)) from exc
+            if exc.status == 403:
+                raise ValueError(
+                    "Only the job's owner or a Job Server administrator can change its dependency"
+                ) from exc
+            raise
+        return True
 
     def _features(self):
         return set(self.client.request("GET", "/capabilities").get("features") or ())

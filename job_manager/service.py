@@ -19,6 +19,7 @@ from . import remote_runner
 from .models import (
     ACTIVE_STATES,
     SCHEDULER_WINDOWS,
+    STATE_BLOCKED,
     STATE_CANCELLED,
     STATE_DONE,
     STATE_DOWNLOADING,
@@ -820,6 +821,97 @@ class JobService(QObject):
         if not held and job.state != STATE_HELD:
             return "Release only removes a manual hold; After conditions remain in effect"
         return ""
+
+    def dependency_refusal(self, job: Job) -> str:
+        host = self.store.hosts.get(job.host_id)
+        if host is None or not (host.is_job_server and job.server_job_id):
+            return "Changing After job is only available for jobs on a Job Server"
+        if job.state not in (STATE_SUBMITTED, STATE_PENDING, STATE_HELD, STATE_BLOCKED):
+            return "Only waiting jobs can change their After job"
+        return ""
+
+    def set_dependency(
+        self,
+        job: Job,
+        after_job: Optional[Job],
+        chain_any: bool = False,
+        on_done=None,
+        on_error=None,
+        owner=None,
+    ) -> None:
+        fail = on_error or self.error.emit
+        if not isinstance(chain_any, bool):
+            fail("chain_any must be a boolean")
+            return
+        refusal = self.dependency_refusal(job)
+        if refusal:
+            fail(refusal)
+            return
+        host = self.store.hosts[job.host_id]
+        after_server_id = ""
+        if after_job is not None:
+            if after_job.id == job.id:
+                fail("A job cannot wait for itself")
+                return
+            if after_job.host_id != job.host_id:
+                fail(f"'{after_job.name}' runs on {after_job.host_name}, not {host.name}")
+                return
+            after_server_id = str(after_job.server_job_id or after_job.remote_job_id or "").strip()
+            if not after_server_id:
+                fail(f"'{after_job.name}' has no Job Server ID yet")
+                return
+            seen = {job.id, after_job.id}
+            cursor = self.store.jobs.get(after_job.after_job_id) if after_job.after_job_id else None
+            while cursor is not None:
+                if cursor.id in seen:
+                    fail("That dependency would form a cycle")
+                    return
+                seen.add(cursor.id)
+                cursor = (
+                    self.store.jobs.get(cursor.after_job_id) if cursor.after_job_id else None
+                )
+        effective_chain_any = bool(chain_any) if after_job is not None else False
+
+        def work():
+            from .server_backend import backend_for
+
+            return backend_for(host).set_dependency(job, after_server_id, effective_chain_any)
+
+        def done(updated):
+            if self.store.jobs.get(job.id) is not job:
+                fail("The job list changed while updating its dependency")
+                return
+            if job.is_terminal:
+                updated = False
+            if updated:
+                previous = job.after_job_id
+                job.after_job_id = after_job.id if after_job is not None else ""
+                job.chain_any = effective_chain_any
+                if job.state == STATE_BLOCKED and (after_job is None or effective_chain_any):
+                    job.touch(STATE_PENDING)
+                else:
+                    job.touch()
+                self.record_event(
+                    job,
+                    "dependency",
+                    after_job_id=job.after_job_id,
+                    chain_any=job.chain_any,
+                    previous_after_job_id=previous,
+                )
+                self.store.save_jobs()
+                self.job_updated.emit(job.id)
+                self.message.emit(
+                    f"Set {job.name} to run after {after_job.name}"
+                    if after_job is not None
+                    else f"Cleared After job for {job.name}"
+                )
+            elif on_done is None:
+                fail(not_waiting(job))
+            self.poller.prime(job.host_id)
+            if on_done is not None:
+                on_done(job, updated)
+
+        run_async(self.pool, work, on_success=done, on_error=fail, owner=owner)
 
     def set_hold(self, job: Job, held: bool, on_done=None, on_error=None, owner=None) -> None:
         fail = on_error or self.error.emit

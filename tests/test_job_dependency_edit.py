@@ -1,0 +1,149 @@
+"""Editing and clearing a Job Server job's after_job dependency from Job Manager."""
+
+from __future__ import annotations
+
+import pytest
+
+from job_manager.models import (
+    BACKEND_JOB_SERVER,
+    STATE_BLOCKED,
+    STATE_PENDING,
+    STATE_RUNNING,
+    HostProfile,
+    Job,
+)
+from job_manager.server_backend import JobServerBackend
+from job_manager.service import JobService
+from job_manager.store import JobStore
+
+
+def _make_server_host(store: JobStore) -> HostProfile:
+    host = HostProfile(
+        id="srv1",
+        name="Lab Server",
+        backend=BACKEND_JOB_SERVER,
+        server_url="http://127.0.0.1:8766",
+    )
+    store.hosts[host.id] = host
+    return host
+
+
+def _make_job(host: HostProfile, local_id: str, remote_id: str, **extra) -> Job:
+    return Job(
+        id=local_id,
+        name=extra.pop("name", local_id),
+        host_id=host.id,
+        host_name=host.name,
+        scheduler=host.scheduler,
+        remote_job_id=remote_id,
+        server_job_id=remote_id,
+        state=extra.pop("state", STATE_PENDING),
+        **extra,
+    )
+
+
+def test_server_backend_set_dependency_posts_and_handles_old_server(monkeypatch):
+    host = HostProfile(
+        id="srv1",
+        name="Lab Server",
+        backend=BACKEND_JOB_SERVER,
+        server_url="http://127.0.0.1:8766",
+    )
+    job = _make_job(host, "j2", "uuid-2")
+    sent = []
+
+    class FakeClient:
+        def request(self, method, path, body=None):
+            sent.append((method, path, body))
+            return {}
+
+    backend = JobServerBackend.__new__(JobServerBackend)
+    backend.host = host
+    backend.client = FakeClient()
+
+    assert backend.set_dependency(job, "uuid-1", chain_any=True) is True
+    assert sent[-1] == (
+        "POST",
+        "/jobs/uuid-2/dependency",
+        {"after_job": "uuid-1", "chain_any": True},
+    )
+
+    assert backend.set_dependency(job, "", chain_any=True) is True
+    assert sent[-1] == (
+        "POST",
+        "/jobs/uuid-2/dependency",
+        {"after_job": None, "chain_any": False},
+    )
+
+
+def test_server_backend_set_dependency_reports_old_server_and_409():
+    from job_manager.job_server_client.client import ClientError
+
+    host = HostProfile(
+        id="srv1",
+        name="Lab Server",
+        backend=BACKEND_JOB_SERVER,
+        server_url="http://127.0.0.1:8766",
+    )
+    job = _make_job(host, "j2", "uuid-2")
+
+    class ConflictClient:
+        def request(self, method, path, body=None):
+            raise ClientError(409, {"message": "not pending", "code": "job_not_pending"})
+
+    backend = JobServerBackend.__new__(JobServerBackend)
+    backend.host = host
+    backend.client = ConflictClient()
+    assert backend.set_dependency(job, "uuid-1") is False
+
+    class OldServerClient:
+        def request(self, method, path, body=None):
+            if path == "/capabilities":
+                return {"features": ["dependencies"]}
+            raise ClientError(404, {"message": "not found", "code": "http_error"})
+
+    backend.client = OldServerClient()
+    with pytest.raises(ValueError, match="too old to edit dependencies"):
+        backend.set_dependency(job, "uuid-1")
+
+
+def test_service_set_dependency_updates_store_and_rejects_cycles(tmp_path, monkeypatch, qapp):
+    store = JobStore(tmp_path)
+    host = _make_server_host(store)
+    j1 = _make_job(host, "j1", "uuid-1", name="opt")
+    j2 = _make_job(host, "j2", "uuid-2", name="freq", state=STATE_BLOCKED, after_job_id="j1")
+    store.jobs[j1.id] = j1
+    store.jobs[j2.id] = j2
+
+    service = JobService(store)
+    calls = []
+
+    class FakeBackend:
+        def set_dependency(self, job, after_server_id, chain_any=False):
+            calls.append((job.remote_job_id, after_server_id, chain_any))
+            return True
+
+    monkeypatch.setattr("job_manager.server_backend.backend_for", lambda _h: FakeBackend())
+    monkeypatch.setattr(
+        "job_manager.service.run_async",
+        lambda _pool, work, on_success=None, on_error=None, owner=None: on_success(work()),
+    )
+
+    errors = []
+    # Cycle check: j1 cannot wait for j2 while j2 waits for j1.
+    service.set_dependency(j1, j2, on_error=errors.append)
+    assert errors and "cycle" in errors[0].lower()
+    assert calls == []
+
+    # Clearing dependency unblocks j2 and updates store.
+    done = []
+    service.set_dependency(j2, None, chain_any=False, on_done=lambda j, ok: done.append((j, ok)))
+    assert calls == [("uuid-2", "", False)]
+    assert done == [(j2, True)]
+    assert j2.after_job_id == ""
+    assert j2.chain_any is False
+    assert j2.state == STATE_PENDING
+
+    # Running jobs cannot change dependency.
+    j1.state = STATE_RUNNING
+    assert "Only waiting jobs" in service.dependency_refusal(j1)
