@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from job_manager.models import (
+# JobService and the dialog pull in Qt; the no-Qt CI job must skip this file.
+pytest.importorskip("PySide6.QtWidgets", reason="PySide6 is not installed")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from job_manager.models import (  # noqa: E402
     BACKEND_JOB_SERVER,
     STATE_BLOCKED,
     STATE_PENDING,
@@ -12,9 +17,15 @@ from job_manager.models import (
     HostProfile,
     Job,
 )
-from job_manager.server_backend import JobServerBackend
-from job_manager.service import JobService
-from job_manager.store import JobStore
+from job_manager.server_backend import JobServerBackend  # noqa: E402
+from job_manager.service import JobService  # noqa: E402
+from job_manager.store import JobStore  # noqa: E402
+
+
+@pytest.fixture
+def qapp():
+    # pytest-qt is not a CI dependency, so provide the app here.
+    return QApplication.instance() or QApplication([])
 
 
 def _make_server_host(store: JobStore) -> HostProfile:
