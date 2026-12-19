@@ -258,6 +258,8 @@ class JobApi:
             return self._require("POST", method, lambda: self.hold(job_id, action == "hold"))
         if action == "priority":
             return self._require("POST", method, lambda: self.priority(job_id, body))
+        if action == "dependency":
+            return self._require("POST", method, lambda: self.dependency(job_id, body))
         if action == "note":
             return self._require("POST", method, lambda: self.note(job_id, body))
         if action == "recheck":
@@ -611,6 +613,37 @@ class JobApi:
                 deferred.set_error("The job is no longer waiting in the queue", 409)
 
         self.service.set_priority(job, value, on_done=done, on_error=deferred.set_error)
+        return deferred
+
+    def dependency(self, job_id: str, body: Mapping[str, Any]) -> Deferred:
+        """Change or clear a waiting Job Server job's predecessor (after_job / chain_any)."""
+        job = self._job(job_id)
+        refusal = self.service.dependency_refusal(job)
+        if refusal:
+            raise ApiError(409, refusal)
+        raw_after = body.get("after_job", "")
+        if raw_after is not None and not isinstance(raw_after, str):
+            raise ApiError(400, "'after_job' must be a job id string or null/empty")
+        after_id = (raw_after or "").strip()
+        after_job = self._job(after_id) if after_id else None
+        chain_any = body.get("chain_any", False)
+        if not isinstance(chain_any, bool):
+            raise ApiError(400, "'chain_any' must be a boolean")
+        deferred = Deferred()
+
+        def done(current: Job, updated: bool):
+            if updated:
+                deferred.set_result({"job": job_payload(current, self.store), "updated": True})
+            else:
+                deferred.set_error("The job is no longer waiting in the queue", 409)
+
+        self.service.set_dependency(
+            job,
+            after_job,
+            chain_any=chain_any if after_job is not None else False,
+            on_done=done,
+            on_error=deferred.set_error,
+        )
         return deferred
 
     def note(self, job_id: str, body: Mapping[str, Any]) -> Deferred:

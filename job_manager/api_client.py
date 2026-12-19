@@ -298,6 +298,16 @@ class JobManagerClient:
         """Set a waiting helper-queue job's priority (-1000 to 1000; higher runs first)."""
         return self.request("POST", f"jobs/{job_id}/priority", body={"priority": priority})
 
+    def set_dependency(
+        self, job_id: str, after_job: str = "", chain_any: bool = False
+    ) -> Dict[str, Any]:
+        """Change or clear a waiting Job Server job's After job ("" clears it)."""
+        return self.request(
+            "POST",
+            f"jobs/{job_id}/dependency",
+            body={"after_job": after_job or None, "chain_any": bool(chain_any)},
+        )
+
     def set_note(self, job_id: str, note: str) -> Dict[str, Any]:
         """Replace a job's note (up to 2000 characters; "" clears it), in any state."""
         return self.request("POST", f"jobs/{job_id}/note", body={"note": note})
@@ -549,6 +559,17 @@ def build_parser(prog: str = "moleditpy-job") -> argparse.ArgumentParser:
     priority.add_argument("job_id")
     priority.add_argument("priority", type=int)
 
+    dep = sub.add_parser(
+        "after", help='Change or clear a waiting Job Server job\'s After job (omit or "" clears it)'
+    )
+    dep.add_argument("job_id")
+    dep.add_argument("after_job", nargs="?", default="")
+    dep.add_argument(
+        "--chain-any",
+        action="store_true",
+        help="Run even if the earlier job fails or is cancelled",
+    )
+
     note = sub.add_parser("note", help='Replace a job\'s note ("" clears it)')
     note.add_argument("job_id")
     note.add_argument("text")
@@ -705,6 +726,12 @@ def _run(client: JobManagerClient, args: argparse.Namespace) -> int:
         _print(getattr(client, args.subcommand)(args.job_id))
     elif args.subcommand == "priority":
         _print(client.set_priority(args.job_id, args.priority))
+    elif args.subcommand == "after":
+        reply = client.set_dependency(args.job_id, args.after_job, chain_any=args.chain_any)
+        if raw:
+            _print(reply)
+        else:
+            print(_job_line(reply.get("job", {})))
     elif args.subcommand == "note":
         reply = client.set_note(args.job_id, args.text)
         if raw:

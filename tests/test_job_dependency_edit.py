@@ -196,3 +196,44 @@ def test_jobs_dialog_dependency_action_opens_dialog_and_calls_service(tmp_path, 
         assert recorded == [("j2", "j1", True)]
     finally:
         dialog.close()
+
+
+def test_local_api_dependency_route_sets_and_clears(tmp_path, monkeypatch, qapp):
+    from job_manager.api_core import JobApi
+
+    store = JobStore(tmp_path)
+    host = _make_server_host(store)
+    j1 = _make_job(host, "j1", "uuid-1", name="opt")
+    j2 = _make_job(host, "j2", "uuid-2", name="freq")
+    store.jobs[j1.id] = j1
+    store.jobs[j2.id] = j2
+
+    service = JobService(store)
+    sent = []
+
+    class FakeBackend:
+        def set_dependency(self, job, after_server_id, chain_any=False):
+            sent.append((job.remote_job_id, after_server_id, chain_any))
+            return True
+
+    monkeypatch.setattr("job_manager.server_backend.backend_for", lambda _h: FakeBackend())
+    monkeypatch.setattr(
+        "job_manager.service.run_async",
+        lambda _pool, work, on_success=None, on_error=None, owner=None: on_success(work()),
+    )
+
+    router = JobApi(service)
+    status, deferred = router.handle(
+        "POST", "/api/v1/jobs/j2/dependency", {}, {"after_job": "j1", "chain_any": True}
+    )
+    assert status == 200
+    payload = deferred.wait(timeout=2.0)
+    assert payload["updated"] is True
+    assert payload["job"]["after_job_id"] == "j1"
+    assert sent == [("uuid-2", "uuid-1", True)]
+
+    status, deferred = router.handle("POST", "/api/v1/jobs/j2/dependency", {}, {"after_job": ""})
+    assert status == 200
+    payload = deferred.wait(timeout=2.0)
+    assert payload["job"]["after_job_id"] == ""
+    assert sent[-1] == ("uuid-2", "", False)
