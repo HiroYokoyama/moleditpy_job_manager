@@ -187,6 +187,24 @@ class TestViewChoicesOutliveTheWindow(DialogTestCase):
             {"state_filter": "Waiting", "sort_column": "Host", "sort_order": "ascending"},
         )
 
+    def test_restore_tolerates_int_sort_column_and_ignores_invalid_values(self):
+        self.service.monitor_view_state = {
+            "state_filter": "Not a real filter",
+            "sort_column": COLUMNS.index("Name"),
+            "sort_order": Qt.SortOrder.AscendingOrder,
+        }
+        dialog = JobsDialog(self.service)
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.cmb_state_filter.currentText(), "All jobs")
+        self.assertEqual(dialog.proxy.sortColumn(), COLUMNS.index("Name"))
+        self.assertEqual(dialog.proxy.sortOrder(), Qt.SortOrder.AscendingOrder)
+
+        self.service.monitor_view_state = {"sort_column": "NoSuchColumn", "sort_order": "bogus"}
+        second = JobsDialog(self.service)
+        self.addCleanup(second.deleteLater)
+        self.assertEqual(second.proxy.sortColumn(), COLUMNS.index("No."))
+        self.assertEqual(second.proxy.sortOrder(), Qt.SortOrder.DescendingOrder)
+
 
 class TestServerJobDisplayStates(DialogTestCase):
     """A Job Server job that only a free slot holds back is QUEUED, as the

@@ -286,3 +286,40 @@ class TestRestoringFromTheHost(RecordsCase):
             self.host, lambda added, found: results.append((added, found))
         )
         self.assertEqual(results, [(0, 0)])
+
+
+class TestWriteRecordsDialog(RecordsCase):
+    def test_defaults_validation_and_browse(self):
+        from PySide6.QtWidgets import QDialogButtonBox, QFileDialog
+        from job_manager.write_records_dialog import WriteRecordsDialog
+
+        dialog = WriteRecordsDialog(3, selected=True, start_dir="")
+        self.addCleanup(dialog.deleteLater)
+        ok_btn = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+
+        self.assertTrue(dialog.chk_results.isChecked())
+        self.assertFalse(dialog.chk_hosts.isChecked())
+        self.assertFalse(dialog.chk_other.isChecked())
+        self.assertTrue(ok_btn.isEnabled())
+        self.assertEqual(dialog.other_dir(), "")
+
+        # Unchecking everything disables Write.
+        dialog.chk_results.setChecked(False)
+        self.assertFalse(ok_btn.isEnabled())
+
+        # Checking "other" with a missing path keeps Write disabled.
+        dialog.chk_other.setChecked(True)
+        dialog.txt_other.setText(os.path.join(self.tmp, "does-not-exist"))
+        self.assertFalse(ok_btn.isEnabled())
+
+        # Browsing to an existing folder populates txt_other, checks chk_other, and enables Write.
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=self.tmp):
+            dialog._browse()
+        self.assertTrue(dialog.chk_other.isChecked())
+        self.assertEqual(dialog.other_dir(), self.tmp)
+        self.assertTrue(ok_btn.isEnabled())
+
+        # Empty browse result leaves the current path untouched.
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=""):
+            dialog._browse()
+        self.assertEqual(dialog.other_dir(), self.tmp)
