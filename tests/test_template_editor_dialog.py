@@ -178,6 +178,101 @@ class TestHostScope(unittest.TestCase):
         self.assertIn(("shared", ""), labels)
         self.assertNotIn(("shared", "h1"), labels)
 
+    def test_copy_edit_and_cancel_paths(self):
+        from PySide6.QtWidgets import QDialog
+        from job_manager.template_editor_dialog import show_placeholder_help
+
+        # Placeholder help window constructs and opens cleanly.
+        with patch.object(QDialog, "exec", return_value=0) as exec_mock:
+            show_placeholder_help()
+        exec_mock.assert_called_once()
+
+        # _choose_host with no hosts shows info and returns None.
+        import shutil
+        import tempfile
+
+        empty_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty_dir, True)
+        empty_store = JobStore(directory=empty_dir)
+        empty_dialog = TemplateEditorDialog(empty_store)
+        self.addCleanup(empty_dialog.deleteLater)
+        with patch("job_manager.template_editor_dialog.QMessageBox.information") as info:
+            self.assertIsNone(empty_dialog._choose_host("Copy"))
+        info.assert_called_once()
+
+        # Empty selections are safe no-ops.
+        empty_dialog._delete_selected_default()
+        empty_dialog._copy_selected_default()
+        empty_dialog._delete_selected_template()
+        empty_dialog._copy_selected_template()
+
+        from job_manager.models import HostProfile
+
+        empty_store.add_host(HostProfile(id="h1", name="Cluster A"))
+        empty_store.set_default_command(".inp", "orca {input}", ["*.out"])
+        empty_store.add_user_template("opt", "orca {input}", ["*.out"])
+        dialog = TemplateEditorDialog(empty_store)
+        self.addCleanup(dialog.deleteLater)
+
+        # Edit selected default
+        dialog.list_defaults.setCurrentRow(0)
+        with patch(
+            "job_manager.template_editor_dialog.QInputDialog.getText",
+            return_value=("orca2 {input}", True),
+        ):
+            dialog._edit_selected_default()
+        self.assertEqual(empty_store.default_command_for(".inp")["command"], "orca2 {input}")
+
+        # Copy selected default (cancelled, then accepted)
+        dialog.list_defaults.setCurrentRow(0)
+        with patch(
+            "job_manager.template_editor_dialog.QInputDialog.getItem",
+            return_value=("", False),
+        ):
+            dialog._copy_selected_default()
+        self.assertNotIn("h1", empty_store.host_default_commands())
+
+        with patch(
+            "job_manager.template_editor_dialog.QInputDialog.getItem",
+            return_value=("Cluster A", True),
+        ):
+            dialog._copy_selected_default()
+        self.assertEqual(
+            empty_store.host_default_commands()["h1"][".inp"]["command"],
+            "orca2 {input}",
+        )
+
+        # Edit selected template (cancelled, then accepted)
+        dialog.list_templates.setCurrentRow(0)
+        with patch(
+            "job_manager.template_editor_dialog.QInputDialog.getText",
+            return_value=("ignored", False),
+        ):
+            dialog._edit_selected_template()
+        with patch(
+            "job_manager.template_editor_dialog.QInputDialog.getText",
+            return_value=("orca-opt {input}", True),
+        ):
+            dialog._edit_selected_template()
+        self.assertEqual(empty_store.user_templates()[0]["command"], "orca-opt {input}")
+
+        # Delete template cancelled leaves it intact
+        dialog.list_templates.setCurrentRow(0)
+        with patch(
+            "job_manager.template_editor_dialog.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.No,
+        ):
+            dialog._delete_selected_template()
+        self.assertEqual(len(empty_store.user_templates()), 1)
+
+        # Copy template cancelled leaves it uncopied
+        with patch(
+            "job_manager.template_editor_dialog.QInputDialog.getItem",
+            return_value=("", False),
+        ):
+            dialog._copy_selected_template()
+        self.assertEqual(len(empty_store.user_templates()), 1)
+
 
 class TestOpenFromTheSubmitWizard(unittest.TestCase):
     """The wizard's 'Manage templates...' entry reaches this dialog."""

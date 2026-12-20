@@ -248,3 +248,110 @@ def test_local_api_dependency_route_sets_and_clears(tmp_path, monkeypatch, qapp)
     payload = deferred.wait(timeout=2.0)
     assert payload["job"]["after_job_id"] == ""
     assert sent[-1] == ("uuid-2", "", False)
+
+
+def test_server_backend_set_dependency_error_branches(tmp_path):
+    from job_manager.job_server_client.client import ClientError
+    from job_manager.server_backend import JobServerBackend
+
+    store = JobStore(tmp_path)
+    host = _make_server_host(store)
+    job = _make_job(host, "j2", "uuid-2", name="freq")
+
+    class FakeClient:
+        def __init__(self, exc, features=()):
+            self.exc = exc
+            self.features = list(features)
+
+        def request(self, method, path, body=None):
+            if method == "GET" and path == "/capabilities":
+                return {"features": self.features}
+            raise self.exc
+
+    def run_with(status, body=None, features=()):
+        payload = {"message": "err", **(body or {})}
+        backend = JobServerBackend.__new__(JobServerBackend)
+        backend.host = host
+        backend.client = FakeClient(ClientError(status, payload), features)
+        return backend.set_dependency(job, "uuid-1", chain_any=True)
+
+    assert run_with(409) is False
+
+    with pytest.raises(ValueError, match="no longer exists"):
+        run_with(404, {"code": "job_missing"})
+
+    with pytest.raises(ValueError, match="predecessor job was not found"):
+        run_with(404, {"code": "dependency_missing"})
+
+    with pytest.raises(ValueError, match="too old to edit dependencies"):
+        run_with(405, {}, features=())
+
+    with pytest.raises(ValueError, match="err"):
+        run_with(404, {}, features=("edit_dependencies",))
+
+    with pytest.raises(ValueError, match="err"):
+        run_with(422)
+
+    with pytest.raises(ValueError, match="owner or a Job Server administrator"):
+        run_with(403)
+
+    with pytest.raises(ClientError):
+        run_with(500)
+
+
+def test_local_api_dependency_validation_and_conflict(tmp_path, monkeypatch, qapp):
+    from job_manager.api_core import ApiError, JobApi
+
+    store = JobStore(tmp_path)
+    host = _make_server_host(store)
+    j1 = _make_job(host, "j1", "uuid-1", name="opt", state=STATE_RUNNING)
+    j2 = _make_job(host, "j2", "uuid-2", name="freq", state=STATE_PENDING)
+    store.jobs[j1.id] = j1
+    store.jobs[j2.id] = j2
+    service = JobService(store)
+    router = JobApi(service)
+
+    with pytest.raises(ApiError) as exc_refusal:
+        router.dependency("j1", {"after_job": ""})
+    assert exc_refusal.value.status == 409
+
+    with pytest.raises(ApiError) as exc_after:
+        router.dependency("j2", {"after_job": 123})
+    assert exc_after.value.status == 400
+
+    with pytest.raises(ApiError) as exc_chain:
+        router.dependency("j2", {"after_job": "j1", "chain_any": "yes"})
+    assert exc_chain.value.status == 400
+
+    monkeypatch.setattr(
+        service,
+        "set_dependency",
+        lambda job, after_job, chain_any=False, on_done=None, on_error=None, owner=None: on_done(
+            job, False
+        ),
+    )
+    deferred = router.dependency("j2", {"after_job": "j1"})
+    with pytest.raises(ApiError) as exc_conflict:
+        deferred.wait(timeout=2.0)
+    assert exc_conflict.value.status == 409
+
+
+def test_cli_after_subcommand_human_and_json(monkeypatch, capsys):
+    from job_manager import api_client
+
+    calls = []
+
+    class FakeClient:
+        def set_dependency(self, job_id, after_job, chain_any=False):
+            calls.append((job_id, after_job, chain_any))
+            return {
+                "updated": True,
+                "job": {"id": job_id, "name": "freq", "state": "PENDING", "host_name": "srv"},
+            }
+
+    monkeypatch.setattr(api_client, "JobManagerClient", lambda **_kw: FakeClient())
+    assert api_client.main(["after", "j2", "j1", "--chain-any"]) == 0
+    assert "freq" in capsys.readouterr().out
+    assert api_client.main(["--json", "after", "j2"]) == 0
+    assert '"updated": true' in capsys.readouterr().out
+    assert calls == [("j2", "j1", True), ("j2", "", False)]

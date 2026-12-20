@@ -579,6 +579,26 @@ class TestMoleditPyTakesItBack(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(service.monitor_view_state, expected)
 
+    def test_tray_cli_invalid_view_state_is_ignored(self):
+        from job_manager import __main__ as entry
+
+        service = MagicMock()
+        service.monitor_view_state = {}
+        with (
+            patch.object(entry, "get_service", return_value=service),
+            patch.object(entry, "release_service"),
+            patch("job_manager.standalone.run", return_value=0),
+        ):
+            rc = entry._run(
+                ["--tray", "--view-state", "{not-json"],
+                self.dir,
+                tray_mode=True,
+                host_view=False,
+                after_pid=0,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(service.monitor_view_state, {})
+
     def test_a_plugin_with_a_service_registers_and_answers(self):
         context = MagicMock()
         context.get_window.return_value = None

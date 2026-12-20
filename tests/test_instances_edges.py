@@ -100,5 +100,68 @@ class TestClaiming(EdgeCase):
         sent.assert_not_called()
 
 
+class TestReadViewState(EdgeCase):
+    def test_invalid_metadata_returns_empty(self):
+        self.assertEqual(instances.read_view_state({}), {})
+        self.assertEqual(instances.read_view_state({"port": 0, "token": TOKEN}), {})
+        self.assertEqual(instances.read_view_state({"port": "80", "token": TOKEN}), {})
+        self.assertEqual(instances.read_view_state({"port": 80, "token": "short"}), {})
+        self.assertEqual(instances.read_view_state({"port": 80, "token": "z" * 64}), {})
+
+    def test_unreachable_or_malformed_socket_responses_return_empty(self):
+        import socket
+        import threading
+
+        def serve_once(payload: bytes) -> int:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.bind(("127.0.0.1", 0))
+            sock.listen(1)
+            port = sock.getsockname()[1]
+
+            def run():
+                try:
+                    conn, _ = sock.accept()
+                    with conn:
+                        conn.sendall(payload)
+                finally:
+                    sock.close()
+
+            threading.Thread(target=run, daemon=True).start()
+            return port
+
+        # Wrong token
+        port = serve_once(b"f" * 64 + b'\n{"state_filter": "Running"}')
+        self.assertEqual(instances.read_view_state({"port": port, "token": TOKEN}), {})
+
+        # Missing newline separator
+        port = serve_once(TOKEN.encode("ascii") + b' {"state_filter": "Running"}')
+        self.assertEqual(instances.read_view_state({"port": port, "token": TOKEN}), {})
+
+        # Invalid JSON after newline
+        port = serve_once(TOKEN.encode("ascii") + b"\n{bad json")
+        self.assertEqual(instances.read_view_state({"port": port, "token": TOKEN}), {})
+
+        # Non-dict JSON after newline
+        port = serve_once(TOKEN.encode("ascii") + b"\n[1, 2, 3]")
+        self.assertEqual(instances.read_view_state({"port": port, "token": TOKEN}), {})
+
+        # Closed port
+        closed = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        closed.bind(("127.0.0.1", 0))
+        dead_port = closed.getsockname()[1]
+        closed.close()
+        self.assertEqual(instances.read_view_state({"port": dead_port, "token": TOKEN}), {})
+
+    def test_state_provider_exception_still_answers_liveness_probe(self):
+        def broken():
+            raise RuntimeError("boom")
+
+        server = instances.LivenessServer(state_provider=broken)
+        self.addCleanup(server.close)
+        data = {"port": server.port, "token": server.token}
+        self.assertTrue(instances._socket_alive(data))
+        self.assertEqual(instances.read_view_state(data), {})
+
+
 if __name__ == "__main__":
     unittest.main()
