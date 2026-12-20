@@ -6,6 +6,14 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.2 — 2026-12-20
+
+- Release the Local API port before dropping the instance beacon when a tray or
+  standalone Job Manager stops for handoff, so a newly started MoleditPy binds
+  the Local API immediately without waiting for the 5-second fallback timer.
+- Reopen the Job Monitor in MoleditPy when taking over from a tray process that
+  currently had the Job Monitor window open.
+
 ## 3.24.1 — 2026-12-20
 
 - Keep the Job Monitor's state filter (`All jobs`, `Running`, etc.) and table
