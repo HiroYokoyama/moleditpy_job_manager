@@ -52,7 +52,10 @@ def background_python(executable: Optional[str] = None, platform: Optional[str] 
 
 
 def standalone_command(
-    package_dir: str, relaunch: Optional[List[str]] = None, after_pid: int = 0
+    package_dir: str,
+    relaunch: Optional[List[str]] = None,
+    after_pid: int = 0,
+    view_state: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
     """The command line for the tray process.
 
@@ -66,6 +69,8 @@ def standalone_command(
         command += ["--relaunch", json.dumps(relaunch)]
     if after_pid:
         command += ["--after-pid", str(int(after_pid))]
+    if view_state:
+        command += ["--view-state", json.dumps(view_state)]
     return command
 
 

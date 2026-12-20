@@ -30,7 +30,7 @@ import socket
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 INSTANCES_DIR = "instances"
 
@@ -61,8 +61,9 @@ STARTING_WAIT_SECONDS = 3.0
 class LivenessServer:
     """A process-local token responder; it never touches Qt or job state."""
 
-    def __init__(self) -> None:
+    def __init__(self, state_provider: Optional[Callable[[], Dict[str, Any]]] = None) -> None:
         self.token = secrets.token_hex(32)
+        self._state_provider = state_provider
         self._closed = threading.Event()
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
@@ -91,7 +92,15 @@ class LivenessServer:
             with connection:
                 try:
                     connection.settimeout(PROBE_TIMEOUT_SECONDS)
-                    connection.sendall(self.token.encode("ascii"))
+                    payload = self.token.encode("ascii")
+                    if self._state_provider is not None:
+                        try:
+                            state = self._state_provider()
+                            if isinstance(state, dict) and state:
+                                payload += b"\n" + json.dumps(state).encode("utf-8")
+                        except Exception:
+                            pass
+                    connection.sendall(payload)
                 except OSError:
                     pass
 
@@ -259,6 +268,50 @@ def _socket_alive(data: Dict[str, Any]) -> bool:
         return True  # A slow response is not proof of death.
     except OSError:
         return False
+
+
+def read_view_state(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Read the Job Monitor view state directly from a live instance's socket.
+
+    Returns ``{}`` if the instance has none, is older, or cannot be reached.
+    """
+    port = data.get("port")
+    token = data.get("token")
+    if type(port) is not int or not 1 <= port <= 65535:
+        return {}
+    if (
+        not isinstance(token, str)
+        or len(token) != 64
+        or any(c not in "0123456789abcdef" for c in token)
+    ):
+        return {}
+    try:
+        with socket.create_connection(("127.0.0.1", port), CONNECT_TIMEOUT_SECONDS) as connection:
+            deadline = time.monotonic() + PROBE_TIMEOUT_SECONDS
+            chunks: List[bytes] = []
+            total = 0
+            while total < 4096:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                connection.settimeout(remaining)
+                chunk = connection.recv(4096 - total)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+    except OSError:
+        return {}
+    raw = b"".join(chunks)
+    if len(raw) <= 65 or not secrets.compare_digest(raw[:64], token.encode("ascii")):
+        return {}
+    if raw[64:65] != b"\n":
+        return {}
+    try:
+        parsed = json.loads(raw[65:].decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return {}
+    return dict(parsed) if isinstance(parsed, dict) else {}
 
 
 def instances_dir(directory: str) -> str:
@@ -586,6 +639,7 @@ __all__ = [
     "defer_to_running",
     "live_instances",
     "pick_target",
+    "read_view_state",
     "register_instance",
     "request_pending",
     "send_request",

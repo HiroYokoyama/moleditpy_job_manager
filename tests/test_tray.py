@@ -460,6 +460,25 @@ class TestHandOff(TrayTestCase):
         shown.tray._on_about_to_quit()
         self.spawn.assert_not_called()
 
+    def test_handoff_passes_monitor_view_state_to_the_tray_command(self):
+        import json
+
+        service = self.service(make_job(state=STATE_RUNNING), keep_running_in_tray=True)
+        service.monitor_view_state = {
+            "state_filter": "Running",
+            "sort_column": "Name",
+            "sort_order": "ascending",
+        }
+        shown = self.presence(service)
+        with patch("job_manager.handoff.relaunch_command", return_value=["moleditpy"]):
+            shown.tray._on_about_to_quit()
+        command = self.spawn.call_args[0][0]
+        self.assertIn("--view-state", command)
+        self.assertEqual(
+            json.loads(command[command.index("--view-state") + 1]),
+            service.monitor_view_state,
+        )
+
     def test_a_cancelled_quit_does_not_disarm_the_hand_off(self):
         main = MagicMock()
         main.isVisible.return_value = True

@@ -127,6 +127,67 @@ class TestFilteringByState(DialogTestCase):
         self.assertEqual(self.visible_names(), {"waiting", "chained"})
 
 
+class TestViewChoicesOutliveTheWindow(DialogTestCase):
+    """Closing the Job Monitor is not quitting: the next window of the same
+    session reopens on the same state filter and sort. A new process (a new
+    service) starts from the defaults again."""
+
+    def reopen(self, dialog):
+        dialog.close()
+        dialog.deleteLater()
+        again = JobsDialog(self.service)
+        self.addCleanup(again.deleteLater)
+        return again
+
+    def test_state_filter_and_sort_survive_a_reopen(self):
+        self.store.add_job(Job(id="a", name="running", state=STATE_RUNNING))
+        self.store.add_job(Job(id="b", name="done", state=STATE_DONE))
+        first = JobsDialog(self.service)
+        first.cmb_state_filter.setCurrentText("Running")
+        first.table.horizontalHeader().setSortIndicator(
+            COLUMNS.index("Name"), Qt.SortOrder.AscendingOrder
+        )
+        second = self.reopen(first)
+        self.assertEqual(second.cmb_state_filter.currentText(), "Running")
+        self.assertEqual(second.proxy.rowCount(), 1)
+        self.assertEqual(second.proxy.sortColumn(), COLUMNS.index("Name"))
+        self.assertEqual(second.proxy.sortOrder(), Qt.SortOrder.AscendingOrder)
+
+    def test_esc_keeps_the_choice_too(self):
+        first = JobsDialog(self.service)
+        first.cmb_state_filter.setCurrentText("Finished")
+        first.reject()
+        second = self.reopen(first)
+        self.assertEqual(second.cmb_state_filter.currentText(), "Finished")
+
+    def test_a_new_session_starts_from_the_defaults(self):
+        first = JobsDialog(self.service)
+        first.cmb_state_filter.setCurrentText("Finished")
+        first.close()
+        first.deleteLater()
+        self.service.monitor_view_state.clear()  # what a fresh process has
+        second = JobsDialog(self.service)
+        self.addCleanup(second.deleteLater)
+        self.assertEqual(second.cmb_state_filter.currentText(), "All jobs")
+        self.assertEqual(second.proxy.sortColumn(), COLUMNS.index("No."))
+
+    def test_changes_are_recorded_immediately_and_json_serializable(self):
+        import json
+
+        dialog = JobsDialog(self.service)
+        self.addCleanup(dialog.deleteLater)
+        dialog.cmb_state_filter.setCurrentText("Waiting")
+        dialog.table.horizontalHeader().setSortIndicator(
+            COLUMNS.index("Host"), Qt.SortOrder.AscendingOrder
+        )
+        # Before the window even closes, a handoff sees the live choice.
+        encoded = json.dumps(self.service.monitor_view_state)
+        self.assertEqual(
+            json.loads(encoded),
+            {"state_filter": "Waiting", "sort_column": "Host", "sort_order": "ascending"},
+        )
+
+
 class TestServerJobDisplayStates(DialogTestCase):
     """A Job Server job that only a free slot holds back is QUEUED, as the
     server calls it; a dependency wait stays a hold, with its reason."""

@@ -162,6 +162,12 @@ def _run(args, data_dir: str, tray_mode: bool, host_view: bool, after_pid: int) 
                 relaunch = [str(part) for part in json.loads(_argument(args, "--relaunch") or "[]")]
             except (ValueError, TypeError):
                 relaunch = []
+            try:
+                view_state = json.loads(_argument(args, "--view-state") or "{}")
+            except (ValueError, TypeError):
+                view_state = {}
+            if isinstance(view_state, dict) and view_state and hasattr(service, "monitor_view_state"):
+                service.monitor_view_state = {**service.monitor_view_state, **view_state}
             return run(app, service, data_dir, relaunch, after_pid)
 
         from .standalone import run_monitor

@@ -52,7 +52,12 @@ class _StandaloneWindows(QObject):
             instances.ACTION_SHOW_HOST_MONITOR: self.open_host_monitor,
         }
         handlers.update(extra or {})
-        self.beacon = InstanceBeacon(self.data_dir, role, handlers)
+        self.beacon = InstanceBeacon(
+            self.data_dir,
+            role,
+            handlers,
+            state_provider=lambda: getattr(self.service, "monitor_view_state", None) or {},
+        )
         self.beacon.start()
 
     def open_monitor(self):

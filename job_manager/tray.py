@@ -293,7 +293,10 @@ class TrayController(QObject):
             return
         package_dir = os.path.dirname(os.path.abspath(__file__))
         command = handoff.standalone_command(
-            package_dir, handoff.relaunch_command(), after_pid=os.getpid()
+            package_dir,
+            handoff.relaunch_command(),
+            after_pid=os.getpid(),
+            view_state=getattr(self.service, "monitor_view_state", None) or None,
         )
         if handoff.spawn_detached(command, cwd=os.path.dirname(package_dir)):
             logging.info("Job Manager: tracking continues in a process of its own")
