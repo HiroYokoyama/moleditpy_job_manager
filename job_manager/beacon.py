@@ -8,7 +8,7 @@ means.
 from __future__ import annotations
 
 import logging
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from PySide6.QtCore import QObject, QTimer
 
@@ -19,12 +19,17 @@ class InstanceBeacon(QObject):
     """Registers this process once and runs what other launches ask."""
 
     def __init__(
-        self, data_dir: str, role: str, handlers: Optional[Dict[str, Callable[[], None]]] = None
+        self,
+        data_dir: str,
+        role: str,
+        handlers: Optional[Dict[str, Callable[[], None]]] = None,
+        state_provider: Optional[Callable[[], Dict[str, Any]]] = None,
     ) -> None:
         super().__init__()
         self.data_dir = data_dir
         self.role = role
         self.handlers = dict(handlers or {})
+        self._state_provider = state_provider
         self._started = 0.0
         self._server: Optional[instances.LivenessServer] = None
         self._request_timer = QTimer(self)
@@ -39,7 +44,7 @@ class InstanceBeacon(QObject):
         self._started = time.time()
         server = None
         try:
-            server = instances.LivenessServer()
+            server = instances.LivenessServer(state_provider=self._state_provider)
             instances.register_instance(self.data_dir, self.role, self._started, server)
         except OSError:
             if server is not None:

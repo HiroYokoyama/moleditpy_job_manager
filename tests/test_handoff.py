@@ -159,5 +159,14 @@ class TestSpawning(unittest.TestCase):
         self.assertTrue(os.path.exists(marker))
 
 
+class TestViewStateHandoff(unittest.TestCase):
+    def test_view_state_travels_as_json_without_files(self):
+        state = {"state_filter": "Running", "sort_column": "Name", "sort_order": "ascending"}
+        command = handoff.standalone_command("pkg", view_state=state)
+        self.assertEqual(json.loads(command[command.index("--view-state") + 1]), state)
+        self.assertNotIn("--view-state", handoff.standalone_command("pkg"))
+        self.assertNotIn("--view-state", handoff.standalone_command("pkg", view_state={}))
+
+
 if __name__ == "__main__":
     unittest.main()

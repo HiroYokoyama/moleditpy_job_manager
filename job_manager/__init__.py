@@ -17,7 +17,7 @@ import logging
 from typing import Any, Optional
 
 PLUGIN_NAME = "Job Manager"
-PLUGIN_VERSION = "3.24.0"
+PLUGIN_VERSION = "3.24.1"
 PLUGIN_AUTHOR = "HiroYokoyama"
 
 PLUGIN_DESCRIPTION = "Submit calculations to remote HPC clusters over SSH, track queue status, and fetch results back into MoleditPy. Ready-made command lines for ORCA, Gaussian, CP2K, GAMESS, MOPAC, NWChem, Psi4, PySCF, Quantum ESPRESSO, VASP and xTB; job lists save as SQLite .pmejdb or legacy .pmejbs and export to CSV and reopen by drag and drop. Runs on this machine too, with no SSH; chains jobs with each scheduler's own dependency flag; and can hold a job until a chosen time. Installing paramiko adds a backend that keeps one SSH session open and can log in with a password. Optional cryptography adds authenticated Job Server destinations on localhost, private LANs or Tailscale."
@@ -364,11 +364,17 @@ def _install_beacon() -> None:
                 instances.ACTION_SHOW_MONITOR: lambda: show_monitor(_context),
                 instances.ACTION_SHOW_HOST_MONITOR: lambda: show_host_monitor_standalone(_context),
             },
+            state_provider=lambda: getattr(_service, "monitor_view_state", None) or {},
         )
         _beacon.start()
     except Exception:
         logging.debug("Job Manager: not registered as a running instance", exc_info=True)
         _beacon = None
+
+
+#: View state read over the loopback socket from the instance stopped in
+#: :func:`_take_tracking_back`, consumed immediately by :func:`initialize`.
+_taken_over_view_state: dict = {}
 
 
 def _take_tracking_back() -> "tuple[bool, bool]":
@@ -385,6 +391,8 @@ def _take_tracking_back() -> "tuple[bool, bool]":
     reopen_monitor when a standalone window was closed doing it, so the
     monitor comes back inside MoleditPy instead of vanishing.
     """
+    global _taken_over_view_state
+    _taken_over_view_state = {}
     took_over = False
     reopen_monitor = False
     try:
@@ -397,6 +405,8 @@ def _take_tracking_back() -> "tuple[bool, bool]":
         for data in instances.live_instances(directory):
             if data.get("role") in (instances.ROLE_TRAY, instances.ROLE_STANDALONE):
                 took_over = True
+                if not _taken_over_view_state:
+                    _taken_over_view_state = instances.read_view_state(data)
                 pid = int(data["pid"])
                 instances.send_request(directory, pid, instances.ACTION_STOP)
                 if instances.wait_until_gone(directory, pid):
@@ -420,6 +430,18 @@ def _keep_what_was_taken_over(store: Optional[Any] = None) -> None:
     """
     get_service(store=store)
     _mark_opened()
+
+
+def _adopt_view_state(
+    took_over: bool, previous_view: Optional[dict] = None
+) -> None:
+    """Carry the Job Monitor's filter and sort across a handoff or reload."""
+    global _taken_over_view_state
+    taken = _taken_over_view_state if took_over else {}
+    _taken_over_view_state = {}
+    view_state = taken or (dict(previous_view) if previous_view else {})
+    if view_state and _service is not None and hasattr(_service, "monitor_view_state"):
+        _service.monitor_view_state = {**_service.monitor_view_state, **view_state}
 
 
 def _startup_store() -> Optional[Any]:
@@ -509,7 +531,7 @@ def handle_dropped_file(path: str) -> bool:
     return True
 
 
-def _retire_previous_load(context) -> bool:
+def _retire_previous_load(context) -> "tuple[bool, dict]":
     """Shut down everything a previous load of this plugin left running.
 
     The host reloads a plugin by re-executing the package as new module objects
@@ -528,6 +550,7 @@ def _retire_previous_load(context) -> bool:
     over from a tray process: see :func:`_previous_load_opened`.
     """
     opened = False
+    previous_view: dict = {}
     previous = context.get_window(LOAD_TEARDOWN_KEY)
     if not callable(previous):
         stop_previous_api = context.get_window(API_TEARDOWN_KEY)
@@ -549,6 +572,7 @@ def _retire_previous_load(context) -> bool:
             except Exception:
                 logging.debug("Job Manager: the previous load's %s stayed", key, exc_info=True)
         opened = _previous_load_opened(previous)
+        previous_view = _previous_load_view_state(previous)
         try:
             previous()
         except Exception:
@@ -556,7 +580,19 @@ def _retire_previous_load(context) -> bool:
     # Both: a downgrade to a load that only knows the API key still finds it.
     context.register_window(API_TEARDOWN_KEY, stop_api)
     context.register_window(LOAD_TEARDOWN_KEY, shutdown)
-    return opened
+    return opened, previous_view
+
+
+def _previous_load_view_state(previous: Any) -> dict:
+    """View choices (state filter, sort) from the load ``previous`` shuts down."""
+    try:
+        module_globals = getattr(previous, "__globals__", None) or {}
+        old_service = module_globals.get("_service")
+        state = getattr(old_service, "monitor_view_state", None)
+        return dict(state) if isinstance(state, dict) else {}
+    except Exception:
+        logging.debug("Job Manager: the previous load's view state was not read", exc_info=True)
+        return {}
 
 
 def _previous_load_opened(previous: Any) -> bool:
@@ -581,7 +617,7 @@ def _previous_load_opened(previous: Any) -> bool:
 def initialize(context) -> None:
     """Entry point called by the host at plugin load."""
     global _context
-    opened_before = _retire_previous_load(context)
+    opened_before, previous_view = _retire_previous_load(context)
     _context = context
     # Extensions rather than the Plugin menu. The host has no Extensions menu
     # of its own and creates it on demand, so this is a top-level entry.
@@ -630,6 +666,7 @@ def initialize(context) -> None:
     _resume_tracking(store)
     if took_over or opened_before:
         _keep_what_was_taken_over(store)
+        _adopt_view_state(took_over, previous_view)
     # After tracking, so an API that is on adopts the service that resume
     # already built rather than making a second one.
     _resume_api(store)

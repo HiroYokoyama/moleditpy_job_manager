@@ -206,6 +206,7 @@ class JobsDialog(QDialog):
         self._busy_actions: set[str] = set()
         self.model = JobTableModel(service, self)
         self._build_ui()
+        self._restore_view_state()
         self._connect_service()
         self._update_actions()
         # Elapsed is only redrawn when the model changes, which is on a poll
@@ -386,6 +387,7 @@ class JobsDialog(QDialog):
         # so it collapsed to an ellipsis in a narrow monitor.
         for column, width in enumerate((50, 180, 100, 75, 90, 90, 85, 115, 115, 60, 200)):
             header.resizeSection(column, width)
+        header.sortIndicatorChanged.connect(self._on_sort_changed)
         self.table.setItemDelegateForColumn(COLUMNS.index("State"), _StateColorDelegate(self.table))
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._update_actions())
         self.table.doubleClicked.connect(lambda *_: self._open_double_clicked())
@@ -466,6 +468,59 @@ class JobsDialog(QDialog):
 
     def _apply_state_filter(self, name: str) -> None:
         self.proxy.set_state_filter(name)
+        state = getattr(self.service, "monitor_view_state", None)
+        if state is not None and name in JOB_STATE_FILTERS:
+            self.service.monitor_view_state = {**state, "state_filter": name}
+
+    def _on_sort_changed(self, section: int, order: Qt.SortOrder) -> None:
+        state = getattr(self.service, "monitor_view_state", None)
+        if state is None or not (0 <= section < len(COLUMNS)):
+            return
+        self.service.monitor_view_state = {
+            **state,
+            "sort_column": COLUMNS[section],
+            "sort_order": (
+                "ascending" if order == Qt.SortOrder.AscendingOrder else "descending"
+            ),
+        }
+
+    def _restore_view_state(self) -> None:
+        """Show what the last Job Monitor of this session did: closing the
+        window is not quitting, so the state filter and sort survive it."""
+        state = getattr(self.service, "monitor_view_state", None) or {}
+        name = state.get("state_filter")
+        if name in JOB_STATE_FILTERS:
+            self.cmb_state_filter.setCurrentText(name)
+        column = state.get("sort_column")
+        if isinstance(column, str) and column in COLUMNS:
+            section = COLUMNS.index(column)
+        elif isinstance(column, int) and 0 <= column < len(COLUMNS):
+            section = column
+        else:
+            section = -1
+        if section >= 0:
+            raw_order = state.get("sort_order", "descending")
+            if raw_order == "ascending" or raw_order == Qt.SortOrder.AscendingOrder:
+                order = Qt.SortOrder.AscendingOrder
+            else:
+                order = Qt.SortOrder.DescendingOrder
+            self.table.horizontalHeader().setSortIndicator(section, order)
+
+    def _remember_view_state(self) -> None:
+        state = getattr(self.service, "monitor_view_state", None)
+        if state is None:
+            return
+        header = self.table.horizontalHeader()
+        section = header.sortIndicatorSection()
+        updated = {**state, "state_filter": self.cmb_state_filter.currentText()}
+        if 0 <= section < len(COLUMNS):
+            updated["sort_column"] = COLUMNS[section]
+            updated["sort_order"] = (
+                "ascending"
+                if header.sortIndicatorOrder() == Qt.SortOrder.AscendingOrder
+                else "descending"
+            )
+        self.service.monitor_view_state = updated
 
     def selected_job(self) -> Optional[Job]:
         rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
@@ -2197,6 +2252,10 @@ class JobsDialog(QDialog):
         """Let go of the service and deregister. Safe to call twice; polling
         continues in the service, which outlives this dialog."""
         self._log_delivery_closed = True
+        try:
+            self._remember_view_state()
+        except RuntimeError:
+            logging.debug("Job Manager: view state not saved", exc_info=True)
         if hasattr(self, "_ticker"):
             self._ticker.stop()
         self._detach_presence()

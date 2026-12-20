@@ -6,6 +6,13 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.1 — 2026-12-20
+
+- Keep the Job Monitor's state filter (`All jobs`, `Running`, etc.) and table
+  sort column/order across window close/reopen, plugin reloads, and process
+  handoffs (`MoleditPy` <-> tray / standalone) without writing a file to disk;
+  quitting the Job Manager completely resets them to the defaults.
+
 ## 3.24.0 — 2026-12-20
 
 - Waiting Job Server jobs can change or clear their `After job` dependency

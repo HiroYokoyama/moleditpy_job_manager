@@ -532,6 +532,53 @@ class TestMoleditPyTakesItBack(unittest.TestCase):
         self.assertIsNone(job_manager.get_service(create=False))
         opened.assert_not_called()
 
+    def test_taking_over_reads_view_state_over_the_loopback_socket(self):
+        expected = {"state_filter": "Running", "sort_column": "Name", "sort_order": "ascending"}
+        server = instances.LivenessServer(state_provider=lambda: expected)
+        self.addCleanup(server.close)
+        fake_instance(self.dir, server, 4242, instances.ROLE_TRAY)
+
+        context = MagicMock()
+        context.get_window.return_value = None
+        with (
+            patch.object(instances, "wait_until_gone", return_value=True),
+            patch.object(job_manager, "_mark_opened"),
+        ):
+            job_manager.initialize(context)
+        service = job_manager.get_service(create=False)
+        self.assertIsNotNone(service)
+        self.assertEqual(service.monitor_view_state, expected)
+
+    def test_liveness_server_without_view_state_returns_empty_dict(self):
+        server = instances.LivenessServer()
+        self.addCleanup(server.close)
+        data = {"port": server.port, "token": server.token}
+        self.assertTrue(instances._socket_alive(data))
+        self.assertEqual(instances.read_view_state(data), {})
+
+    def test_tray_cli_view_state_is_applied_to_service(self):
+        import json
+
+        from job_manager import __main__ as entry
+
+        expected = {"state_filter": "Waiting", "sort_column": "Host", "sort_order": "ascending"}
+        service = MagicMock()
+        service.monitor_view_state = {}
+        with (
+            patch.object(entry, "get_service", return_value=service),
+            patch.object(entry, "release_service"),
+            patch("job_manager.standalone.run", return_value=0),
+        ):
+            rc = entry._run(
+                ["--tray", "--view-state", json.dumps(expected)],
+                self.dir,
+                tray_mode=True,
+                host_view=False,
+                after_pid=0,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(service.monitor_view_state, expected)
+
     def test_a_plugin_with_a_service_registers_and_answers(self):
         context = MagicMock()
         context.get_window.return_value = None

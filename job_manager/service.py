@@ -11,7 +11,7 @@ import glob
 import logging
 import os
 import time
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from PySide6.QtCore import QCoreApplication, QObject, QThreadPool, Signal
 
@@ -106,6 +106,10 @@ class JobService(QObject):
         #: host_id -> password, session lifetime only. Never persisted.
         self._passwords: Dict[str, str] = {}
         self._downloads_in_flight: set = set()
+        #: The Job Monitor's view choices (state filter, sort), kept here so a
+        #: reopened window shows what the closed one did. Session lifetime
+        #: only: the service lives as long as the process, so quitting resets.
+        self.monitor_view_state: Dict[str, Any] = {}
         # Late-bound on purpose: passing the bound method would freeze the
         # factory at construction time and ignore any later override.
         self.poller = JobPoller(self.store, lambda host: self.transport_for(host), parent=self)
