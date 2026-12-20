@@ -129,3 +129,123 @@ def test_host_status_asks_a_job_server_not_a_shell(monkeypatch):
     assert asked == ["/system/resources"]
     assert reports[0]["stats"]["cpu_percent"] == 12.5
     assert reports[0]["server"]["pending"] == 1
+
+
+def test_backend_set_note_tail_fetch_and_poll_sync(tmp_path):
+    from job_manager.job_server_client.client import ClientError
+    from job_manager.models import HostProfile, Job
+    from job_manager.server_backend import JobServerBackend
+
+    host = HostProfile(id="srv", name="Server", backend="job_server", server_url="https://srv")
+    input_file = tmp_path / "water.inp"
+    input_file.write_text("input", encoding="utf-8")
+    job = Job(
+        id="j1",
+        host_id=host.id,
+        host_name=host.name,
+        name="water",
+        remote_job_id="uuid-1",
+        after_job_id="prev",
+        chain_any=True,
+        input_files=[str(input_file)],
+    )
+
+    class FakeClient:
+        def __init__(self):
+            self.features = []
+            self.note_exc = None
+            self.hold_exc = None
+            self.downloaded = []
+            self.fail_meta = False
+
+        def request(self, method, path, body=None, headers=None, binary=False):
+            if method == "GET" and path == "/capabilities":
+                return {"features": self.features}
+            if method == "POST" and path.endswith("/note"):
+                if self.note_exc:
+                    raise self.note_exc
+                return {}
+            if method == "POST" and path.endswith("/hold"):
+                if self.hold_exc:
+                    raise self.hold_exc
+                return {}
+            if method == "GET" and path.endswith("/log?limit=1"):
+                return {"size": 100}
+            if method == "GET" and "/log?offset=" in path:
+                return {"text": "line1\nline2\nline3\n"}
+            if method == "GET" and path.endswith("/files?digest=0"):
+                return [
+                    {"path": ".moleditpy_server_job.json", "size": 10},
+                    {"path": "water.inp", "size": 5},
+                    {"path": "water.out", "size": 12},
+                    {"path": "empty.txt", "size": 0},
+                ]
+            if method == "GET" and path.endswith("/files/water.out") and binary:
+                return b"a\nb\nc\n"
+            if method == "GET" and path.startswith("/jobs?limit="):
+                return [
+                    {
+                        "id": "uuid-1",
+                        "state": "PENDING",
+                        "held": False,
+                        "exit_code": None,
+                        "reason": "",
+                        "queue_ahead": 2,
+                        "spec": {"note": "from server", "after_job": None, "chain_any": False},
+                    }
+                ]
+            return {}
+
+        def download(self, job_id, relative, target):
+            if self.fail_meta and relative.startswith("."):
+                raise RuntimeError("old server")
+            self.downloaded.append((job_id, relative, str(target)))
+
+    client = FakeClient()
+    backend = JobServerBackend.__new__(JobServerBackend)
+    backend.host = host
+    backend.client = client
+
+    # set_note error branches
+    client.note_exc = ClientError(404, {"message": "not found"})
+    client.features = []
+    with pytest.raises(ValueError, match="does not accept notes"):
+        backend.set_note(job, "hi")
+    client.features = ["job_notes"]
+    with pytest.raises(ValueError, match="no longer exists"):
+        backend.set_note(job, "hi")
+    client.note_exc = ClientError(500, {"message": "boom"})
+    with pytest.raises(ClientError):
+        backend.set_note(job, "hi")
+
+    # _waiting_change 404 job_missing and 500 re-raise
+    client.hold_exc = ClientError(404, {"code": "job_missing", "message": "gone"})
+    with pytest.raises(ValueError, match="no longer exists"):
+        backend.hold(job, True)
+    client.hold_exc = ClientError(500, {"message": "boom"})
+    with pytest.raises(ClientError):
+        backend.hold(job, True)
+
+    # tail and tail_file
+    assert backend.tail(job, lines=2) == "line2\nline3"
+    assert backend.tail_file(job, "job.log", lines=1) == "line3"
+    assert backend.tail_file(job, "empty.txt") == ""
+    assert backend.tail_file(job, "water.out", lines=2) == "b\nc"
+    with pytest.raises(ValueError, match="not in the server manifest"):
+        backend.tail_file(job, "missing.out")
+
+    # fetch: metadata error ignored, protected input not overwritten, pattern respected
+    client.fail_meta = True
+    fetched = backend.fetch(job, tmp_path, ["*.inp", "*.out"])
+    assert str(tmp_path / "water.inp") in fetched
+    assert str(tmp_path / "water.out") in fetched
+    assert all(rel != "water.inp" for _, rel, _ in client.downloaded)
+    assert any(rel == "water.out" for _, rel, _ in client.downloaded)
+
+    # poll syncs remote note (with history) and cleared after_job
+    states = backend.poll([job])
+    assert states == {"j1": "PENDING"}
+    assert job.note == "from server"
+    assert job.note_history[-1]["source"] == "Job Server"
+    assert job.after_job_id == ""
+    assert job.chain_any is False
