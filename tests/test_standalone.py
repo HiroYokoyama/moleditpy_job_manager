@@ -549,6 +549,51 @@ class TestMoleditPyTakesItBack(unittest.TestCase):
         self.assertIsNotNone(service)
         self.assertEqual(service.monitor_view_state, expected)
 
+    def test_taking_over_a_tray_with_open_monitor_reopens_it(self):
+        payload = {"state_filter": "Running", "monitor_open": True}
+        server = instances.LivenessServer(state_provider=lambda: payload)
+        self.addCleanup(server.close)
+        fake_instance(self.dir, server, 4242, instances.ROLE_TRAY)
+
+        context = MagicMock()
+        context.get_window.return_value = None
+        with (
+            patch.object(instances, "wait_until_gone", return_value=True),
+            patch.object(job_manager, "_mark_opened"),
+            patch.object(job_manager, "show_monitor") as show,
+        ):
+            job_manager.initialize(context)
+        show.assert_called_once_with(context)
+        service = job_manager.get_service(create=False)
+        self.assertEqual(service.monitor_view_state, {"state_filter": "Running"})
+
+    def test_stop_releases_api_before_unregistering_beacon(self):
+        order = []
+        service = job_manager.get_service()
+        tray = StandaloneTray(MagicMock(), service, self.dir)
+        tray.beacon = MagicMock()
+        tray.beacon.stop.side_effect = lambda: order.append("beacon")
+        with patch.object(job_manager, "stop_api", side_effect=lambda: order.append("api")):
+            tray.stop()
+        self.assertEqual(order, ["api", "beacon"])
+
+    def test_monitor_open_flag_tracks_dialog_lifecycle(self):
+        from job_manager.jobs_dialog import JobsDialog
+
+        service = job_manager.get_service()
+        self.assertFalse(service.monitor_open)
+        tray = StandaloneTray(MagicMock(), service, self.dir)
+        self.assertNotIn("monitor_open", tray._handoff_state())
+
+        dialog = JobsDialog(service)
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(service.monitor_open)
+        self.assertTrue(tray._handoff_state().get("monitor_open"))
+
+        dialog.close()
+        self.assertFalse(service.monitor_open)
+        self.assertNotIn("monitor_open", tray._handoff_state())
+
     def test_liveness_server_without_view_state_returns_empty_dict(self):
         server = instances.LivenessServer()
         self.addCleanup(server.close)

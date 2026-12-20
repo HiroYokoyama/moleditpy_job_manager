@@ -17,7 +17,7 @@ import logging
 from typing import Any, Optional
 
 PLUGIN_NAME = "Job Manager"
-PLUGIN_VERSION = "3.24.1"
+PLUGIN_VERSION = "3.24.2"
 PLUGIN_AUTHOR = "HiroYokoyama"
 
 PLUGIN_DESCRIPTION = "Submit calculations to remote HPC clusters over SSH, track queue status, and fetch results back into MoleditPy. Ready-made command lines for ORCA, Gaussian, CP2K, GAMESS, MOPAC, NWChem, Psi4, PySCF, Quantum ESPRESSO, VASP and xTB; job lists save as SQLite .pmejdb or legacy .pmejbs and export to CSV and reopen by drag and drop. Runs on this machine too, with no SSH; chains jobs with each scheduler's own dependency flag; and can hold a job until a chosen time. Installing paramiko adds a backend that keeps one SSH session open and can log in with a password. Optional cryptography adds authenticated Job Server destinations on localhost, private LANs or Tailscale."
@@ -405,12 +405,18 @@ def _take_tracking_back() -> "tuple[bool, bool]":
         for data in instances.live_instances(directory):
             if data.get("role") in (instances.ROLE_TRAY, instances.ROLE_STANDALONE):
                 took_over = True
-                if not _taken_over_view_state:
-                    _taken_over_view_state = instances.read_view_state(data)
+                state = instances.read_view_state(data)
+                monitor_was_open = bool(state.pop("monitor_open", False))
+                if not _taken_over_view_state and state:
+                    _taken_over_view_state = state
                 pid = int(data["pid"])
                 instances.send_request(directory, pid, instances.ACTION_STOP)
                 if instances.wait_until_gone(directory, pid):
-                    reopen_monitor = reopen_monitor or data.get("role") == instances.ROLE_STANDALONE
+                    reopen_monitor = (
+                        reopen_monitor
+                        or data.get("role") == instances.ROLE_STANDALONE
+                        or monitor_was_open
+                    )
                 else:
                     # Withdrawn, not left pending: a hung process that
                     # recovers later must not quit out of nowhere.

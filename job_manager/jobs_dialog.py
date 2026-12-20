@@ -216,6 +216,8 @@ class JobsDialog(QDialog):
         self._ticker.timeout.connect(self._tick_elapsed)
         self._ticker.start()
         self._attach_presence()
+        if hasattr(self.service, "monitor_open"):
+            self.service.monitor_open = True
 
     # --- construction -------------------------------------------------------
 
@@ -2252,6 +2254,8 @@ class JobsDialog(QDialog):
         """Let go of the service and deregister. Safe to call twice; polling
         continues in the service, which outlives this dialog."""
         self._log_delivery_closed = True
+        if hasattr(self.service, "monitor_open"):
+            self.service.monitor_open = False
         try:
             self._remember_view_state()
         except RuntimeError:

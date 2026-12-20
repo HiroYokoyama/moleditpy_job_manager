@@ -110,6 +110,10 @@ class JobService(QObject):
         #: reopened window shows what the closed one did. Session lifetime
         #: only: the service lives as long as the process, so quitting resets.
         self.monitor_view_state: Dict[str, Any] = {}
+        #: True while a Job Monitor window is open in this process. Read from
+        #: LivenessServer's thread so a MoleditPy taking over a tray process
+        #: reopens the monitor only when the user actually had it open.
+        self.monitor_open: bool = False
         # Late-bound on purpose: passing the bound method would freeze the
         # factory at construction time and ignore any later override.
         self.poller = JobPoller(self.store, lambda host: self.transport_for(host), parent=self)

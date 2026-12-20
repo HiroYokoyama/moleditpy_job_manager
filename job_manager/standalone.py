@@ -46,6 +46,12 @@ class _StandaloneWindows(QObject):
         self.beacon: Optional[InstanceBeacon] = None
         self._api_waits = 0
 
+    def _handoff_state(self) -> dict:
+        state = dict(getattr(self.service, "monitor_view_state", None) or {})
+        if getattr(self.service, "monitor_open", False) is True:
+            state["monitor_open"] = True
+        return state
+
     def _start_beacon(self, role: str, extra=None) -> None:
         handlers = {
             instances.ACTION_SHOW_MONITOR: self.open_monitor,
@@ -56,7 +62,7 @@ class _StandaloneWindows(QObject):
             self.data_dir,
             role,
             handlers,
-            state_provider=lambda: getattr(self.service, "monitor_view_state", None) or {},
+            state_provider=self._handoff_state,
         )
         self.beacon.start()
 
@@ -120,8 +126,12 @@ class _StandaloneWindows(QObject):
 
     def stop(self) -> None:
         """Everything this process put up, taken down. Called after the loop ends."""
-        from . import web_service
+        from . import stop_api, web_service
 
+        # Release the local API and web ports before dropping the instance
+        # registration: a MoleditPy taking over waits on beacon.stop() and
+        # immediately tries to bind both ports.
+        stop_api()
         web_service.shutdown_for(self.service)
         if self.beacon is not None:
             self.beacon.stop()
