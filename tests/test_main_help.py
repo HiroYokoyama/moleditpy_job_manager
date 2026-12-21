@@ -70,7 +70,8 @@ def test_window_flags_never_mean_a_command():
     gui = (
         set(entry.HOST_MONITOR_FLAGS)
         | set(entry.HELP_FLAGS)
-        | {"--tray", "--after-pid", "--relaunch"}
+        | {"--tray"}
+        | set(entry.TRAY_VALUE_OPTIONS)
     )
     assert not commands & gui
     for flags in (["-m"], ["--hosts"], ["host-monitor"], ["--host-monitor"], ["--tray"], []):
@@ -106,3 +107,119 @@ def test_the_api_client_alone_keeps_its_installed_name(capsys):
     with pytest.raises(SystemExit):
         api_client.main(["--help"])
     assert capsys.readouterr().out.startswith("usage: moleditpy-job ")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["status", "a90d42a5bbf9"],
+        ["--unknown"],
+        ["--host-monitor", "--extra"],
+        ["--tray", "--bogus"],
+        ["--tray", "--after-pid"],
+        ["--tray", "--relaunch"],
+        ["--tray", "--view-state"],
+    ],
+)
+def test_unknown_or_malformed_args_fail_without_claiming_instance(monkeypatch, capsys, argv):
+    no_window(monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["__main__.py", *argv])
+    with pytest.raises(SystemExit) as raised:
+        entry.main()
+    assert raised.value.code == 2
+    assert capsys.readouterr().err
+
+
+def test_job_subcommand_help_prints_job_usage(monkeypatch, capsys):
+    no_window(monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["__main__.py", "job", "--help"])
+    with pytest.raises(SystemExit) as raised:
+        entry.main()
+    assert raised.value.code == 0
+    assert capsys.readouterr().out.startswith("usage: moleditpy-job-manager job")
+
+
+def test_top_level_help_flag_alone_prints_usage(monkeypatch, capsys):
+    no_window(monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["__main__.py", "--help"])
+    assert entry.main() == 0
+    assert capsys.readouterr().out.startswith("usage: moleditpy-job-manager")
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_action", "expected_host_view"),
+    [
+        ([], entry.instances.ACTION_SHOW_MONITOR, False),
+        (["--host-monitor"], entry.instances.ACTION_SHOW_HOST_MONITOR, True),
+        (["-m"], entry.instances.ACTION_SHOW_HOST_MONITOR, True),
+    ],
+)
+def test_valid_gui_launch_claims_instance_and_runs_monitor(
+    monkeypatch, argv, expected_action, expected_host_view
+):
+    seen = {}
+
+    class FakeLock:
+        def __init__(self):
+            self.released = False
+
+        def release(self):
+            self.released = True
+
+    lock = FakeLock()
+
+    def fake_claim_or_defer(data_dir, action):
+        seen["claim_action"] = action
+        return lock, None
+
+    def refuse_tray(*args, **kwargs):
+        raise AssertionError("GUI launch must not call claim_for_tray")
+
+    def fake_run(args, data_dir, tray_mode, host_view, after_pid):
+        seen["run"] = (list(args), tray_mode, host_view, after_pid)
+        return 0
+
+    monkeypatch.setattr(entry.instances, "claim_or_defer", fake_claim_or_defer)
+    monkeypatch.setattr(entry.instances, "claim_for_tray", refuse_tray)
+    monkeypatch.setattr(entry, "_run", fake_run)
+    monkeypatch.setattr(sys, "argv", ["__main__.py", *argv])
+
+    assert entry.main() == 0
+    assert seen["claim_action"] == expected_action
+    assert seen["run"] == (argv, False, expected_host_view, 0)
+    assert lock.released
+
+
+def test_valid_tray_launch_claims_tray_and_runs(monkeypatch):
+    argv = ["--tray", "--relaunch", "[]", "--after-pid", "123", "--view-state", "{}"]
+    seen = {}
+
+    class FakeLock:
+        def __init__(self):
+            self.released = False
+
+        def release(self):
+            self.released = True
+
+    lock = FakeLock()
+
+    def refuse_gui(*args, **kwargs):
+        raise AssertionError("tray launch must not call claim_or_defer")
+
+    def fake_claim_for_tray(data_dir, after_pid):
+        seen["after_pid"] = after_pid
+        return lock
+
+    def fake_run(args, data_dir, tray_mode, host_view, after_pid):
+        seen["run"] = (list(args), tray_mode, host_view, after_pid)
+        return 0
+
+    monkeypatch.setattr(entry.instances, "claim_or_defer", refuse_gui)
+    monkeypatch.setattr(entry.instances, "claim_for_tray", fake_claim_for_tray)
+    monkeypatch.setattr(entry, "_run", fake_run)
+    monkeypatch.setattr(sys, "argv", ["__main__.py", *argv])
+
+    assert entry.main() == 0
+    assert seen["after_pid"] == 123
+    assert seen["run"] == (argv, True, False, 123)
+    assert lock.released

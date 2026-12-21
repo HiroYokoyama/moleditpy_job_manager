@@ -6,6 +6,13 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.3 — 2026-12-21
+
+- Reject unknown CLI subcommands, unknown flags, and malformed `--tray`
+  arguments in `job_manager/__main__.py` via `argparse` (exit code 2) instead
+  of falling through to the GUI launch path and bringing a running Job Manager
+  window to the front.
+
 ## 3.24.2 — 2026-12-20
 
 - Release the Local API port before dropping the instance beacon when a tray or
