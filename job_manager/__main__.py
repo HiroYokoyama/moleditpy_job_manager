@@ -19,6 +19,7 @@ from .store import default_data_dir
 
 HOST_MONITOR_FLAGS = ("--host-monitor", "--hosts", "host-monitor", "-m")
 HELP_FLAGS = ("-h", "--help")
+TRAY_VALUE_OPTIONS = ("--relaunch", "--after-pid", "--view-state")
 
 USAGE = """usage: moleditpy-job-manager [--host-monitor]
        moleditpy-job-manager COMMAND ...
@@ -70,6 +71,26 @@ def is_cli(args) -> bool:
     return first in cli_commands() or first.split("=", 1)[0] in CLI_OPTIONS
 
 
+def _is_gui_launch(args) -> bool:
+    """Whether *args* are a valid GUI or tray launch (not a mistyped CLI command)."""
+    if not args:
+        return True
+    if len(args) == 1 and args[0] in HOST_MONITOR_FLAGS:
+        return True
+    if "--tray" in args:
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "--tray":
+                i += 1
+            elif arg in TRAY_VALUE_OPTIONS and i + 1 < len(args):
+                i += 2
+            else:
+                return False
+        return True
+    return False
+
+
 def _argument(args, name: str) -> str:
     if name in args[:-1]:
         return args[args.index(name) + 1]
@@ -100,6 +121,10 @@ def main() -> int:
             end="",
         )
         return 0
+    if not _is_gui_launch(args):
+        from .api_client import main as cli
+
+        return cli(args, prog=_program())
     data_dir = default_data_dir()
     tray_mode = "--tray" in args
     host_view = any(arg in HOST_MONITOR_FLAGS for arg in args)
