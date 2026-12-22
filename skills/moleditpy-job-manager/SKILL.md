@@ -283,3 +283,9 @@ client.set_note(final["id"], "")    # replace or clear the note later
   job to look at a file on a host.
 - Chain dependent calculations with `submit --after <job id>` instead of
   polling in the agent and submitting the next step by hand.
+- When running a wrapper script, redirect verbose program output to a file
+  and use the job's stdout for concise progress lines or a short summary
+  (flush output, e.g. `python -u`, so it appears live). That lets `log <id>`
+  and the GUI log viewer show status and key results before downloading —
+  still surface errors on failure, and verify final numbers from the actual
+  output files (section 6).
