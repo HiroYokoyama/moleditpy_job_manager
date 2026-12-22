@@ -6,6 +6,12 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.4 — 2026-12-22
+
+- Clicking another column header in the Job Monitor table now sorts in
+  descending order first (matching the default `No.` descending view) instead
+  of ascending, while clicking the active column continues to toggle.
+
 ## 3.24.3 — 2026-12-21
 
 - Reject unknown CLI subcommands, unknown flags, and malformed `--tray`

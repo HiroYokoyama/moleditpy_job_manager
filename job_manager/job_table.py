@@ -15,6 +15,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QHeaderView,
     QStyledItemDelegate,
     QWidget,
 )
@@ -96,6 +97,33 @@ def format_stamp(stamp: float) -> str:
         return time.strftime("%m-%d %H:%M", time.localtime(stamp))
     except (OverflowError, OSError, ValueError):
         return "-"
+
+
+class _DescendingFirstHeaderView(QHeaderView):
+    """Starts a newly clicked sort column in descending order.
+
+    Qt's QHeaderView always picks AscendingOrder when switching to a different
+    column section. Recording the active sort section on press and flipping
+    only on sectionClicked keeps header-resize drags and programmatic
+    setSortIndicator() calls (such as restoring monitor_view_state) untouched.
+    """
+
+    def __init__(self, orientation: Qt.Orientation, parent: Optional[QWidget] = None) -> None:
+        super().__init__(orientation, parent)
+        self.setSectionsClickable(True)
+        self._press_sort_section = -1
+        self.sectionClicked.connect(self._on_section_clicked)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt's spelling
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_sort_section = self.sortIndicatorSection()
+        super().mousePressEvent(event)
+
+    def _on_section_clicked(self, logical_index: int) -> None:
+        if logical_index != self._press_sort_section:
+            if self.sortIndicatorOrder() != Qt.SortOrder.DescendingOrder:
+                self.setSortIndicator(logical_index, Qt.SortOrder.DescendingOrder)
+        self._press_sort_section = self.sortIndicatorSection()
 
 
 class _StateColorDelegate(QStyledItemDelegate):

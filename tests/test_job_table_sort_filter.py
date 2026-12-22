@@ -13,7 +13,9 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets", reason="PySide6 is not installed")
 
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from job_manager.jobs_dialog import COLUMNS, JobsDialog  # noqa: E402
 from job_manager.models import (  # noqa: E402
@@ -378,6 +380,49 @@ class TestSortingTheTable(DialogTestCase):
         self.dialog.proxy.sort(COLUMNS.index("Queue ID"), Qt.SortOrder.AscendingOrder)
         # 10.server, 20, 100: the suffix does not make a PBS id sort as text.
         self.assertEqual(self.names_in_order(), ["bbb", "ccc", "aaa"])
+
+    def _click_header(self, column_name: str) -> None:
+        header = self.dialog.table.horizontalHeader()
+        section = COLUMNS.index(column_name)
+        x = header.sectionViewportPosition(section) + header.sectionSize(section) // 2
+        y = header.height() // 2
+        QTest.mouseClick(
+            header.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(x, y),
+        )
+        QApplication.processEvents()
+
+    def test_clicking_another_column_header_starts_descending_then_toggles(self):
+        self.dialog.resize(900, 400)
+        self.dialog.show()
+        QApplication.processEvents()
+
+        # Default is No. descending; clicking Name starts descending too.
+        self._click_header("Name")
+        self.assertEqual(self.dialog.proxy.sortColumn(), COLUMNS.index("Name"))
+        self.assertEqual(self.dialog.proxy.sortOrder(), Qt.SortOrder.DescendingOrder)
+        self.assertEqual(self.names_in_order(), ["ccc", "bbb", "aaa"])
+        self.assertEqual(self.service.monitor_view_state["sort_column"], "Name")
+        self.assertEqual(self.service.monitor_view_state["sort_order"], "descending")
+
+        # Clicking Name again toggles to ascending.
+        self._click_header("Name")
+        self.assertEqual(self.dialog.proxy.sortOrder(), Qt.SortOrder.AscendingOrder)
+        self.assertEqual(self.names_in_order(), ["aaa", "bbb", "ccc"])
+        self.assertEqual(self.service.monitor_view_state["sort_order"], "ascending")
+
+        # Switching to another column (or back to No.) starts descending again.
+        self._click_header("No.")
+        self.assertEqual(self.dialog.proxy.sortColumn(), COLUMNS.index("No."))
+        self.assertEqual(self.dialog.proxy.sortOrder(), Qt.SortOrder.DescendingOrder)
+        self.assertEqual(self.numbers_in_order(), [3, 2, 1])
+
+        # Clicking the already-active No. column toggles to ascending.
+        self._click_header("No.")
+        self.assertEqual(self.dialog.proxy.sortOrder(), Qt.SortOrder.AscendingOrder)
+        self.assertEqual(self.numbers_in_order(), [1, 2, 3])
 
 
 if __name__ == "__main__":

@@ -68,6 +68,9 @@ from .job_table import (
     JobTableModel as JobTableModel,
 )
 from .job_table import (
+    _DescendingFirstHeaderView as _DescendingFirstHeaderView,
+)
+from .job_table import (
     _StateColorDelegate as _StateColorDelegate,
 )
 from .job_table import (
@@ -363,6 +366,9 @@ class JobsDialog(QDialog):
         splitter = QSplitter(Qt.Orientation.Vertical)
 
         self.table = QTableView()
+        self.table.setHorizontalHeader(
+            _DescendingFirstHeaderView(Qt.Orientation.Horizontal, self.table)
+        )
         # A proxy between the table and the model: JobTableModel stays the
         # plain, testable read-only view of the store, addressed by source
         # row everywhere else (job_at, row_of, the elapsed ticker).
