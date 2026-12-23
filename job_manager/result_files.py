@@ -6,7 +6,7 @@ import fnmatch
 import logging
 import os
 import tempfile
-from typing import Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence
 
 from . import dialect, remote_paths
 from .models import (
@@ -277,6 +277,98 @@ def fetch_results(
         downloaded.append(target)
     _fetch_paperwork(transport, job, local_dir, names)
     return downloaded
+
+
+#: Whose file a local path holds now, for :func:`local_copy_state`.
+LOCAL_OWN = "own"
+LOCAL_CHANGED = "changed"
+LOCAL_OTHER = "other"
+
+#: Network and FAT folders round a file's time, so it is not compared exactly.
+_STAMP_TOLERANCE_NS = 2 * 10**9
+
+
+def local_key(path: str) -> str:
+    """One spelling per local file, for comparing and looking up paths."""
+    return os.path.normcase(os.path.normpath(path))
+
+
+def file_stamp(path: str) -> Optional[List[int]]:
+    """``[size, mtime in ns]`` of a local file, or None when it is not there."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return [found.st_size, found.st_mtime_ns]
+
+
+def _saved_stamp(job: Job, key: str) -> Optional[List[int]]:
+    stamp = (job.download_stamps or {}).get(key)
+    if isinstance(stamp, list) and len(stamp) == 2 and all(isinstance(v, int) for v in stamp):
+        return stamp
+    return None
+
+
+def _same_file(stamp: Optional[List[int]], now: Optional[List[int]]) -> bool:
+    return bool(
+        stamp and now and stamp[0] == now[0] and abs(stamp[1] - now[1]) <= _STAMP_TOLERANCE_NS
+    )
+
+
+def downloads_of_others(job: Job, jobs: Iterable[Job]) -> Dict[str, List[Job]]:
+    """The jobs other than ``job`` that downloaded each local path.
+
+    A path that is the other job's own input was only counted as downloaded,
+    never written (see :func:`fetch_results`), so it is not one of these.
+    """
+    claims: Dict[str, List[Job]] = {}
+    for other in jobs:
+        if other.id == job.id:
+            continue
+        inputs = {local_key(path) for path in other.input_files or [] if path}
+        for path in other.downloaded_files or []:
+            if path and local_key(path) not in inputs:
+                claims.setdefault(local_key(path), []).append(other)
+    return claims
+
+
+def local_copy_state(job: Job, path: str, claims: Dict[str, List[Job]]) -> str:
+    """Whether ``path`` still holds what ``job`` downloaded there.
+
+    :data:`LOCAL_OTHER` when another job's download replaced it, and
+    :data:`LOCAL_CHANGED` when it is not the file that was written and no job
+    in the list accounts for it. A download from before stamps were kept has
+    only the order in which the jobs ended to go by.
+    """
+    key = local_key(path)
+    if any(local_key(own) == key for own in job.input_files or [] if own):
+        return LOCAL_OWN
+    now = file_stamp(path)
+    mine = _saved_stamp(job, key)
+    if mine is not None and mine == now:
+        return LOCAL_OWN
+    # Before the tolerant comparison: two jobs that end together write the
+    # same .xyz name, at the same size, within a second of each other.
+    for other in claims.get(key, ()):
+        theirs = _saved_stamp(other, key)
+        if theirs is not None:
+            replaced = (
+                mine is None
+                or theirs[1] > mine[1]
+                or (_same_file(theirs, now) and not _same_file(mine, now))
+            )
+        elif mine is not None:
+            replaced = False
+        else:
+            fetched = any(local_key(own) == key for own in job.downloaded_files or [] if own)
+            replaced = not fetched or _ended(other) > _ended(job)
+        if replaced:
+            return LOCAL_OTHER
+    return LOCAL_OWN if mine is None or _same_file(mine, now) else LOCAL_CHANGED
+
+
+def _ended(job: Job) -> float:
+    return job.finished_at or job.submitted_at
 
 
 def _fetch_paperwork(

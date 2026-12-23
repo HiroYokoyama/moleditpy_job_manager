@@ -631,6 +631,10 @@ class Job:
     auto_download: bool = True
     downloaded: bool = False
     downloaded_files: List[str] = field(default_factory=list)
+    #: ``[size, mtime in ns]`` of each downloaded file as it was written here,
+    #: by :func:`result_files.local_key`. Results go beside the input, where a
+    #: later run of the same file name replaces them.
+    download_stamps: Dict[str, Any] = field(default_factory=dict)
     #: Fetch everything the job wrote, not just :attr:`fetch_globs`, when it
     #: downloads by itself. Chosen per job in the submit wizard.
     download_all: bool = False

@@ -56,7 +56,14 @@ MAX_HISTORY = 500
 #: Job fields left out of the record: they describe this machine's copy of the
 #: job (what has been fetched here, where it sits in this list), not the job.
 _LOCAL_ONLY = frozenset(
-    {"downloaded", "downloaded_files", "number", "server_queue_ahead", "updated_at"}
+    {
+        "downloaded",
+        "downloaded_files",
+        "download_stamps",
+        "number",
+        "server_queue_ahead",
+        "updated_at",
+    }
 )
 
 #: Host profile fields worth recording. Deliberately not the key paths,
@@ -429,6 +436,7 @@ def job_from_records(
     job = Job.from_dict(data)
     job.downloaded = False
     job.downloaded_files = []
+    job.download_stamps = {}
     host = _match_host(record, server, hosts or {})
     if host is not None:
         job.host_id = host.id

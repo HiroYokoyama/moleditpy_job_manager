@@ -38,6 +38,13 @@ from .file_tree import (
     set_row_size,
 )
 from .models import Job
+from .result_files import (
+    LOCAL_CHANGED,
+    LOCAL_OTHER,
+    LOCAL_OWN,
+    downloads_of_others,
+    local_copy_state,
+)
 from .theme import apply_theme, mark_muted
 from .tree_utils import (
     IS_REMOTE_ROLE,
@@ -46,6 +53,10 @@ from .tree_utils import (
     filter_tree_items,
     split_path,
 )
+
+#: A download that is no longer the file this job wrote here: edited, or
+#: replaced by something this job list knows nothing about.
+CHANGED_TEXT = "Local (changed since download)"
 
 _TYPE_MAP = {
     ".out": "Output File (ORCA / Q-Chem / GAMESS)",
@@ -120,6 +131,14 @@ class OutputFileSelectorDialog(QDialog):
         #: (signal, handler) pairs a download in progress has connected on the
         #: service, which outlives this window. See :meth:`_disconnect_download`.
         self._pending: List[tuple] = []
+        #: A single file is on its way into the cache.
+        self._caching = False
+        #: Which other jobs downloaded to which local path, and which of this
+        #: job's files are no longer as it left them. Renewed with every look
+        #: at the local files.
+        self._claims: dict = {}
+        self._changed: set = set()
+        self._replaced: set = set()
 
         self.setWindowTitle(f"Job Manager {PLUGIN_VERSION} - Job Files: {job.name}")
         apply_theme(self)
@@ -238,25 +257,52 @@ class OutputFileSelectorDialog(QDialog):
                 seen.add(path)
                 files.append(path)
 
-        def add_tree(directory: str) -> None:
+        mirror_dir = self._mirrored_job_dir()
+        self._claims = downloads_of_others(self.job, self.service.store.jobs.values())
+        self._changed = set()
+        self._replaced = set()
+
+        def add_result(path: str) -> None:
+            # Results land beside the input by default, so running the same
+            # file name again replaces them. The older job then showed, and
+            # opened, the newer job's output as its own.
+            path = os.path.normpath(path)
+            if not (mirror_dir and _is_within(path, mirror_dir)) and os.path.isfile(path):
+                state = local_copy_state(self.job, path, self._claims)
+                if state == LOCAL_OTHER:
+                    self._replaced.add(path)
+                    return
+                if state == LOCAL_CHANGED:
+                    self._changed.add(path)
+            add(path)
+
+        def add_cached(path: str) -> None:
+            # A copy fetched while the job was still writing is not its result.
+            try:
+                written = os.path.getmtime(path)
+            except OSError:
+                return
+            if written >= self.job.finished_at:
+                add(path)
+
+        def add_tree(directory: str, add_file: Callable[[str], None]) -> None:
             # os.walk reports an unreadable directory through onerror, which
             # defaults to skipping it, so there is nothing to catch here.
             for root, _, entries in os.walk(directory):
                 for entry in entries:
                     if not entry.startswith("."):
-                        add(os.path.join(root, entry))
+                        add_file(os.path.join(root, entry))
 
         for path in self.job.downloaded_files or []:
             if path:
-                add(path)
+                add_result(path)
 
-        mirror_dir = self._mirrored_job_dir()
         if mirror_dir and os.path.isdir(mirror_dir):
-            add_tree(mirror_dir)
+            add_tree(mirror_dir, add)
 
         cache_dir = self._cache_dir()
         if os.path.isdir(cache_dir):
-            add_tree(cache_dir)
+            add_tree(cache_dir, add_cached)
 
         # A job directory of its own under the download root holds only this
         # job's files, so all of them are listed. A shared working directory
@@ -265,9 +311,15 @@ class OutputFileSelectorDialog(QDialog):
         local_dir = self.job.local_dir
         if local_dir and os.path.isdir(local_dir):
             if _is_within(local_dir, self.service.store.download_root()):
-                add_tree(local_dir)
+                add_tree(local_dir, add_result)
 
         return files
+
+    def _replaced_note(self) -> str:
+        """Why a file that was downloaded is offered from the host again."""
+        if not self._replaced:
+            return ""
+        return f" {len(self._replaced)} local file(s) now belong to another job."
 
     def _relative_local_path(self, path: str, mirror_dir: str, cache_dir: str) -> str:
         """Return a relative path suited for displaying in the tree hierarchy."""
@@ -303,7 +355,14 @@ class OutputFileSelectorDialog(QDialog):
         # opening it is not what "open the result" means. Ranked by the names
         # shown, so a mirror and the cache count depth from the same place.
         primary_rel = primary_output(list(relative.values()), self.job.log_file)
-        primary_path = next((p for p, r in relative.items() if r == primary_rel), "")
+        primary_path = next(
+            (
+                p
+                for p in sorted(paths, key=self._changed.__contains__)
+                if relative[p] == primary_rel
+            ),
+            "",
+        )
 
         for path in paths:
             rel_name = relative[path]
@@ -327,7 +386,7 @@ class OutputFileSelectorDialog(QDialog):
                 location = "Mirror (no download needed)"
                 tooltip = f"Opened directly from the host's local mirror:\n{path}"
             else:
-                location = "Local"
+                location = CHANGED_TEXT if path in self._changed else "Local"
                 tooltip = path
 
             item = QTreeWidgetItem([filename, size_str, type_str, location])
@@ -377,7 +436,9 @@ class OutputFileSelectorDialog(QDialog):
             # The local rows stay: an offline host must not empty the window.
             shown = sum(1 for item in self._all_items if not item.data(0, IS_REMOTE_ROLE))
             prefix = f"{shown} file(s) available locally. " if shown else ""
-            self.lbl_status.setText(f"{prefix}Could not list remote files: {msg}")
+            self.lbl_status.setText(
+                f"{prefix}Could not list remote files: {msg}{self._replaced_note()}"
+            )
 
         self.service.list_remote_results(self.job, on_ok, on_error, owner=self)
 
@@ -415,12 +476,14 @@ class OutputFileSelectorDialog(QDialog):
 
         local_files = self._get_existing_local_files()
         local_map = {}
+        #: Left out while the host still has the job's own version of the file.
+        changed = {}
         mirror_dir = self._mirrored_job_dir()
         cache_dir = self._cache_dir()
         for path in local_files:
             relative = self._relative_local_path(path, mirror_dir, cache_dir)
             if relative:
-                local_map[relative] = path
+                (changed if path in self._changed else local_map)[relative] = path
 
         from .runner import primary_output
 
@@ -465,6 +528,9 @@ class OutputFileSelectorDialog(QDialog):
 
         # Downloaded files the host no longer lists (its directory cleaned up,
         # or a file renamed there) are still here and still openable.
+        for relative, path in changed.items():
+            if relative not in listed:
+                local_map.setdefault(relative, path)
         used = {path for item in self._all_items for path in [item.data(0, PATH_ROLE)]}
         local_only = 0
         for relative, path in sorted(local_map.items()):
@@ -472,8 +538,9 @@ class OutputFileSelectorDialog(QDialog):
             if not parts or "/".join(parts) in listed or path in used:
                 continue
             local_only += 1
+            location = CHANGED_TEXT if path in self._changed else "Local"
             item = QTreeWidgetItem(
-                [parts[-1], self._size_of(path), describe_file_type(parts[-1]), "Local"]
+                [parts[-1], self._size_of(path), describe_file_type(parts[-1]), location]
             )
             set_row_size(item, self._bytes_of(path))
             item.setData(0, PATH_ROLE, path)
@@ -493,7 +560,7 @@ class OutputFileSelectorDialog(QDialog):
         status = f"{len(listed)} file(s) on host, {here} available here"
         if local_only:
             status += f" ({local_only} no longer on the host)"
-        self.lbl_status.setText(status + ".")
+        self.lbl_status.setText(f"{status}.{self._replaced_note()}")
         self._apply_filter(self.txt_filter.text())
 
     def _already_here(self, parts: Sequence[str]) -> str:
@@ -504,7 +571,8 @@ class OutputFileSelectorDialog(QDialog):
         already in the results folder (fetched by hand, or skipped because it
         was the input) was offered for download again. A file in the results
         folder counts only if it was written after the job was submitted, so
-        an earlier run's output of the same name is not taken for this one's.
+        an earlier run's output of the same name is not taken for this one's,
+        and only if no other job downloaded it: nor is a later run's.
         """
         if len(parts) == 1:
             for path in self.job.input_files or []:
@@ -524,7 +592,21 @@ class OutputFileSelectorDialog(QDialog):
         # Two minutes of slack for a host whose clock runs a little behind.
         if self.job.submitted_at and written < self.job.submitted_at - 120:
             return ""
+        if local_copy_state(self.job, candidate, getattr(self, "_claims", {})) != LOCAL_OWN:
+            return ""
         return candidate
+
+    def _place_is_taken(self, remote_name: str) -> bool:
+        """Whether downloading this file would write over one that is not this
+        job's any more: a later job's result, or something the user changed."""
+        inputs = [p for p in self.job.input_files or [] if p]
+        folder = self.job.local_dir or (os.path.dirname(inputs[0]) if inputs else "")
+        path = os.path.join(folder, *split_path(remote_name)) if folder else ""
+        return bool(
+            path
+            and os.path.isfile(path)
+            and local_copy_state(self.job, path, self._claims) != LOCAL_OWN
+        )
 
     @staticmethod
     def _size_of(path: str) -> str:
@@ -693,11 +775,14 @@ class OutputFileSelectorDialog(QDialog):
         # One at a time: a double-click reaches this while the button that
         # would have blocked it is disabled, and the second call's handlers
         # then waited on a download the service had already refused.
-        if self._pending:
+        if self._pending or self._caching:
             return
         self.btn_open.setEnabled(False)
         self.lbl_status.setText(f"Downloading {remote_name}...")
         job_id = self.job.id
+        if self._place_is_taken(remote_name):
+            self._cache_and_open(remote_name, as_text)
+            return
 
         def on_ready(finished_id, paths) -> None:
             if finished_id != job_id:
@@ -724,26 +809,7 @@ class OutputFileSelectorDialog(QDialog):
             if match is None:
                 self.lbl_status.setText(f"Download finished, but {remote_name} was not in it.")
                 return
-            # A refresh may have deleted the originally clicked tree item.
-            # Update only rows belonging to the current tree.
-            for row in self._all_items:
-                if row.data(0, IS_REMOTE_ROLE) and row.data(0, PATH_ROLE) == remote_name:
-                    row.setData(0, PATH_ROLE, match)
-                    row.setData(0, IS_REMOTE_ROLE, False)
-                    row.setText(3, "Local")
-                    row.setToolTip(0, match)
-                    size = self._bytes_of(match)
-                    set_row_size(row, size)
-                    row.setText(1, "-" if size is None else format_file_size(size))
-                    for column in range(4):
-                        row.setForeground(column, QBrush())
-                    font = row.font(0)
-                    font.setItalic(False)
-                    row.setFont(0, font)
-            self.lbl_status.setText(f"Downloaded {remote_name}.")
-            self._apply_filter(self.txt_filter.text())
-            if self._dispatch_open(match, as_text=as_text) and not as_text:
-                self.accept()
+            self._show_downloaded(remote_name, match, as_text)
 
         def on_error(finished_id: str, msg: str) -> None:
             if finished_id != job_id:
@@ -767,6 +833,45 @@ class OutputFileSelectorDialog(QDialog):
             self.lbl_status.setText(
                 f"{self.job.name} is already downloading; try again when it has finished."
             )
+
+    def _cache_and_open(self, remote_name: str, as_text: bool) -> None:
+        """Fetch one file into this job's cache, leaving the results folder alone."""
+        self._caching = True
+
+        def on_ok(path: str) -> None:
+            self._caching = False
+            self.btn_open.setEnabled(True)
+            self._show_downloaded(remote_name, str(path), as_text)
+
+        def on_error(msg: str) -> None:
+            self._caching = False
+            self.btn_open.setEnabled(True)
+            self.lbl_status.setText(f"Could not download {remote_name}: {msg}")
+
+        self.service.fetch_file_to_cache(self.job, remote_name, on_ok, on_error, owner=self)
+
+    def _show_downloaded(self, remote_name: str, match: str, as_text: bool) -> None:
+        """Turn the host file's row into a local one, and open the file."""
+        # A refresh may have deleted the originally clicked tree item.
+        # Update only rows belonging to the current tree.
+        for row in self._all_items:
+            if row.data(0, IS_REMOTE_ROLE) and row.data(0, PATH_ROLE) == remote_name:
+                row.setData(0, PATH_ROLE, match)
+                row.setData(0, IS_REMOTE_ROLE, False)
+                row.setText(3, "Local")
+                row.setToolTip(0, match)
+                size = self._bytes_of(match)
+                set_row_size(row, size)
+                row.setText(1, "-" if size is None else format_file_size(size))
+                for column in range(4):
+                    row.setForeground(column, QBrush())
+                font = row.font(0)
+                font.setItalic(False)
+                row.setFont(0, font)
+        self.lbl_status.setText(f"Downloaded {remote_name}.")
+        self._apply_filter(self.txt_filter.text())
+        if self._dispatch_open(match, as_text=as_text) and not as_text:
+            self.accept()
 
     def _on_selection_changed(self) -> None:
         item = self.tree.currentItem()
