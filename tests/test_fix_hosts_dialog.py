@@ -75,7 +75,7 @@ def test_moving_the_root_under_unfinished_jobs_asks_first(tmp_path, answer, save
             window.txt_name.setText("renamed")
             assert window._save_current() is not None
             asked.assert_not_called()
-            window.profile_form.txt_root.setText("~/new")
+            window.profile_form.txt_remote_root.setText("~/new")
             assert (window._save_current() is not None) is saved
             asked.assert_called_once()
         assert store.hosts[host.id].remote_root == ("~/new" if saved else "~/old")

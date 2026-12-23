@@ -11,12 +11,14 @@ import shutil
 import tempfile
 import unittest
 import unittest.mock
+from unittest.mock import Mock, patch
 
 import pytest
 
 from job_manager import runner
 from job_manager.models import (
     MODE_LANES,
+    MODE_RUNNER,
     SCHEDULER_SHELL,
     SCHEDULER_WINDOWS,
     STATE_CANCELLED,
@@ -140,9 +142,10 @@ class TestCancelInAQueue(unittest.TestCase):
         waiting.id, waiting.after_job_id, waiting.state = "j2", job.id, "PENDING"
         case.store.add_job(job)
         case.store.add_job(waiting)
-        with patch.object(case.service.poller, "prime"), patch(
-            "job_manager.service.release_in_runner"
-        ) as released:
+        with (
+            patch.object(case.service.poller, "prime"),
+            patch("job_manager.service.release_in_runner") as released,
+        ):
             case.service.cancel(job)
         released.assert_not_called()
         self.assertNotEqual(job.state, "CANCELLED")
@@ -157,8 +160,9 @@ class TestCancelInAQueue(unittest.TestCase):
         case.store.add_job(job)
         backend = Mock()
         backend.cancel.return_value = {"state": "DONE"}
-        with patch.object(case.service.poller, "prime") as primed, patch(
-            "job_manager.server_backend.backend_for", return_value=backend
+        with (
+            patch.object(case.service.poller, "prime") as primed,
+            patch("job_manager.server_backend.backend_for", return_value=backend),
         ):
             case.service.cancel(job)
         self.assertEqual(job.state, STATE_RUNNING)

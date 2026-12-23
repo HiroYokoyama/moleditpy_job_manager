@@ -909,6 +909,8 @@ class HostsDialog(QDialog):
         """
         moved = (
             changed.scheduler != host.scheduler
+            or changed.is_job_server != host.is_job_server
+            or changed.is_local != host.is_local
             or changed.uses_remote_runner != host.uses_remote_runner
             or (changed.uses_remote_runner and changed.remote_root != host.remote_root)
         )

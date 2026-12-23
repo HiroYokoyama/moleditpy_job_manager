@@ -1,10 +1,12 @@
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from job_manager.transport import create_transport
+from job_manager.transport import create_transport, openssh
 from job_manager.transport.base import CommandResult, HostKeyRejected, TransportError
 from job_manager.transport.openssh import OpenSSHTransport
 

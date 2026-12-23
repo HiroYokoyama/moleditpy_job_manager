@@ -19,6 +19,7 @@ pytest.importorskip("cryptography")
 from job_manager.job_server_client import files  # noqa: E402
 from job_manager.job_server_client.client import JobServerClient  # noqa: E402
 from job_manager.job_server_client.errors import ServerError  # noqa: E402
+from job_manager.models import Job  # noqa: E402
 from job_manager.server_backend import JobServerBackend  # noqa: E402
 
 JOB = str(uuid.uuid4())
@@ -88,7 +89,7 @@ def test_a_result_named_like_the_input_is_saved_beside_it(tmp_path):
     backend, _seen = backend_for(b"optimised")
     source = tmp_path / "result.out"
     source.write_bytes(b"start")
-    this = job()
+    this = Job(id="j1", remote_job_id=JOB)
     this.input_files = [str(source)]
     [saved] = backend.fetch(this, tmp_path, ["*.out"])
     assert os.path.basename(saved) == "result.result.out"

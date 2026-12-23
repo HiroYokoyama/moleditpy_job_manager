@@ -220,9 +220,7 @@ def _files_of(job: Job, results: Sequence[str]) -> List[str]:
     }
     # mol.result.xyz is a result that has the name of the input mol.xyz.
     return [
-        name
-        for name in results
-        if re.sub(r"\.result\d*$", "", os.path.splitext(name)[0]) in stems
+        name for name in results if re.sub(r"\.result\d*$", "", os.path.splitext(name)[0]) in stems
     ]
 
 
