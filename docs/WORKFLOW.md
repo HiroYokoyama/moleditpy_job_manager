@@ -604,6 +604,13 @@ replace those a preset filled in, the starred or last-used one included; an
 input that states neither keeps the preset's. It never writes over a value you
 have already typed.
 
+A queue reserves *Tasks* × *CPUs per task* cores, so the input's cores are
+shared among the tasks: 8 cores with *Tasks* at 2 give 4 CPUs per task. Cores
+that the tasks cannot share evenly are not submitted; the wizard says so and
+you change *Tasks* or untick the box. **ORCA on SLURM** gets its cores as
+*Tasks*, with one CPU each, because ORCA starts its own `mpirun` and Open MPI
+takes one slot per SLURM task. *Tasks* typed by hand stay as typed.
+
 | Program | Read from |
 |---|---|
 | ORCA | `%maxcore` × `%pal nprocs` (or `! PALn`) |

@@ -315,6 +315,12 @@ class TestTheWizardReadsTheInput(DialogTestCase):
             handle.write("! B3LYP Opt\n%pal nprocs 8 end\n%maxcore 3000\n* xyz 0 1\nH 0 0 0\n*\n")
         return path
 
+    @staticmethod
+    def request(dialog):
+        """(Tasks, CPUs per task). The test host is SLURM and the input ORCA,
+        whose cores are asked for as tasks: see test_scanned_cores."""
+        return dialog.spin_ntasks.value(), dialog.spin_cpus.value()
+
     def test_the_memory_request_is_filled_in(self):
         dialog = self.dialog()
 
@@ -326,7 +332,7 @@ class TestTheWizardReadsTheInput(DialogTestCase):
     def test_the_core_request_is_filled_in(self):
         dialog = self.dialog()
         dialog.add_files([self.orca_input()])
-        self.assertEqual(dialog.spin_cpus.value(), 8)
+        self.assertEqual(self.request(dialog), (8, 1))
 
     def test_the_user_is_told_where_the_numbers_came_from(self):
         dialog = self.dialog()
@@ -357,7 +363,7 @@ class TestTheWizardReadsTheInput(DialogTestCase):
 
         dialog.add_files([smaller])
 
-        self.assertEqual(dialog.spin_cpus.value(), 2)
+        self.assertEqual(self.request(dialog), (2, 1))
         self.assertEqual(dialog.txt_memory.text(), "2000M")
 
     def test_a_prefilled_wizard_reads_the_input_too(self):
@@ -369,7 +375,7 @@ class TestTheWizardReadsTheInput(DialogTestCase):
 
         dialog.prefill(files=[self.orca_input()])
 
-        self.assertEqual(dialog.spin_cpus.value(), 8)
+        self.assertEqual(self.request(dialog), (8, 1))
         self.assertEqual(dialog.txt_memory.text(), "24000M")
 
     def test_a_resubmit_keeps_the_numbers_it_ran_with(self):
@@ -416,7 +422,7 @@ class TestTheWizardReadsTheInput(DialogTestCase):
 
         dialog.chk_scan_resources.setChecked(True)
 
-        self.assertEqual(dialog.spin_cpus.value(), 8)
+        self.assertEqual(self.request(dialog), (8, 1))
 
     def test_the_command_is_not_rewritten_by_the_scan(self):
         # The scan fills resources only: a command the user chose or typed is
@@ -446,7 +452,7 @@ class TestTheWizardReadsTheInput(DialogTestCase):
         preset = dialog.collect_preset()
 
         self.assertEqual(preset.memory, "24000M")
-        self.assertEqual(preset.cpus_per_task, 8)
+        self.assertEqual((preset.ntasks, preset.cpus_per_task), (8, 1))
 
     def starred_preset(self):
         preset = make_preset(host_id=self.host.id, name="mine", cpus_per_task=4, memory="4G")
@@ -465,7 +471,7 @@ class TestTheWizardReadsTheInput(DialogTestCase):
 
         dialog.prefill(files=[self.orca_input()])
 
-        self.assertEqual(dialog.spin_cpus.value(), 8)
+        self.assertEqual(self.request(dialog), (8, 1))
         self.assertEqual(dialog.txt_memory.text(), "24000M")
 
     def test_choosing_a_preset_after_the_file_keeps_the_input_request(self):
@@ -476,7 +482,7 @@ class TestTheWizardReadsTheInput(DialogTestCase):
 
         dialog.cmb_preset.setCurrentIndex(dialog.cmb_preset.findData(preset.id))
 
-        self.assertEqual(dialog.spin_cpus.value(), 8)
+        self.assertEqual(self.request(dialog), (8, 1))
         self.assertEqual(dialog.txt_memory.text(), "24000M")
 
     def test_a_file_stating_nothing_falls_back_to_the_preset(self):

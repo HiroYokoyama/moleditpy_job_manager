@@ -40,6 +40,7 @@ from .input_names import check_input_name, check_upload_names
 from .models import (
     NOTE_MAX,
     SCHEDULER_SHELL,
+    SCHEDULER_SLURM,
     SCHEDULER_WINDOWS,
     HostProfile,
     Job,
@@ -161,6 +162,11 @@ class SubmitDialog(QDialog):
         #: also what a file stating nothing falls back to.
         self._preset_memory = ""
         self._preset_cpus = 1
+        self._preset_ntasks = 1
+        #: Tasks was changed in the form. Until then it holds the preset's
+        #: number or one the scan wrote, and the scan may write it again.
+        self._ntasks_by_hand = False
+        self._writing_ntasks = False
         self._server_check_pending = False
         #: Set by a prefill that brings its own preset (Resubmit): the preset
         #: Settings would open on must not be put over it.
@@ -689,6 +695,7 @@ class SubmitDialog(QDialog):
         self.spin_priority = self.resources.spin_priority
         self.spin_nodes = self.resources.spin_nodes
         self.spin_ntasks = self.resources.spin_ntasks
+        self.spin_ntasks.valueChanged.connect(self._on_ntasks_changed)
         self.txt_account = self.resources.txt_account
         self.txt_command = self.resources.txt_command
         self.txt_download_root = self.resources.txt_download_root
@@ -777,6 +784,8 @@ class SubmitDialog(QDialog):
             self.cmb_preset.setCurrentIndex(index)
         else:
             self._on_preset_changed()
+            # SLURM wants an ORCA input's cores as tasks, the others do not.
+            self._rescan_cores()
         templates = getattr(self, "templates", None)
         if templates is not None:
             templates.follow_host()
@@ -1102,7 +1111,9 @@ class SubmitDialog(QDialog):
         self.txt_account.setText(preset.account)
         self.txt_walltime.setText(preset.walltime)
         set_spin_value(self.spin_nodes, int(preset.nodes or 1), extend=True)
-        set_spin_value(self.spin_ntasks, int(preset.ntasks or 1), extend=True)
+        self._write_ntasks(int(preset.ntasks or 1))
+        self._preset_ntasks = self.spin_ntasks.value()
+        self._ntasks_by_hand = False
         cpus = preset.cpus_per_task
         cpus = 1 if cpus is None else int(cpus)
         set_spin_value(self.spin_cpus, max(cpus, self.spin_cpus.minimum()), extend=True)
@@ -1340,6 +1351,7 @@ class SubmitDialog(QDialog):
         if not found.cores and self._scanned_cpus and self.spin_cpus.value() == self._scanned_cpus:
             set_spin_value(self.spin_cpus, max(self._preset_cpus, 1), extend=True)
             self._scanned_cpus = 0
+            self._write_ntasks(self._base_ntasks())
         self.lbl_scanned.setVisible(False)
         if not found.found:
             return
@@ -1351,15 +1363,84 @@ class SubmitDialog(QDialog):
             filled.append(f"memory {self._scanned_memory}")
         cpus = self.spin_cpus.value()
         if found.cores > 0 and self._scan_may_replace_cpus(cpus):
-            self._scanned_cpus = found.cores
-            set_spin_value(self.spin_cpus, found.cores, extend=True)
-            filled.append(f"{found.cores} CPUs")
-        if filled:
+            base = self._base_ntasks()
+            split = self._split_cores(self.current_host(), found, base)
+            if split is None:
+                # The numbers without the input, not the ones an earlier file
+                # or another Tasks left behind.
+                ntasks, cpus = base, max(self._preset_cpus, 1)
+                self._resource_scan_error = self._cores_do_not_divide(found, ntasks)
+            else:
+                ntasks, cpus = split
+                if ntasks == 1:
+                    filled.append(f"{cpus} CPUs")
+                else:
+                    each = "" if cpus == 1 else f" with {cpus} CPUs each"
+                    filled.append(f"{found.cores} cores as {ntasks} tasks{each}")
+            self._write_ntasks(ntasks)
+            self._scanned_cpus = cpus
+            set_spin_value(self.spin_cpus, cpus, extend=True)
+        if self._resource_scan_error:
+            self.lbl_scanned.setText(self._resource_scan_error)
+            self.lbl_scanned.setVisible(True)
+        elif filled:
             self.lbl_scanned.setText(
                 f"Read from the {found.program} input: {', '.join(filled)}. "
                 "Untick to enter them by hand."
             )
             self.lbl_scanned.setVisible(True)
+
+    def _split_cores(self, host: Optional[HostProfile], found, ntasks: int):
+        """An input's cores as (tasks, CPUs per task) on ``host``, or None.
+
+        ORCA starts its own mpirun, and under SLURM Open MPI takes one slot per
+        task whatever --cpus-per-task says: with one task it stopped with "not
+        enough slots available". Tasks typed by hand stay as they are.
+        """
+        as_tasks = (
+            host is not None
+            and not host.is_job_server
+            and host.scheduler == SCHEDULER_SLURM
+            and found.program == "ORCA"
+            and not self._ntasks_by_hand
+        )
+        return input_scan.split_cores(found.cores, ntasks, as_tasks)
+
+    @staticmethod
+    def _cores_do_not_divide(found, ntasks: int) -> str:
+        return (
+            f"The {found.program} input asks for {found.cores} core(s), which cannot be "
+            f"shared among {ntasks} tasks. Change Tasks, or untick "
+            "'Take these two from the input file' and enter the CPUs by hand."
+        )
+
+    def _base_ntasks(self) -> int:
+        """Tasks as the user or the preset has it, without what a scan wrote."""
+        return self.spin_ntasks.value() if self._ntasks_by_hand else self._preset_ntasks
+
+    def _write_ntasks(self, value: int) -> None:
+        """Set Tasks without it counting as a change made by hand."""
+        self._writing_ntasks = True
+        try:
+            set_spin_value(self.spin_ntasks, value, extend=True)
+        finally:
+            self._writing_ntasks = False
+
+    def _on_ntasks_changed(self, _value: int) -> None:
+        if self._writing_ntasks:
+            return
+        self._ntasks_by_hand = True
+        self._rescan_cores()
+
+    def _rescan_cores(self) -> None:
+        """Share the input's cores out again after Tasks or the host changed.
+
+        Only cores the scan wrote: a resubmitted job keeps the numbers it ran
+        with until a file is added.
+        """
+        files = self.selected_files()
+        if files and self._scanned_cpus and self.spin_cpus.value() == self._scanned_cpus:
+            self._apply_scanned_resources(files[0])
 
     def _scan_may_replace_memory(self, memory: str) -> bool:
         """Empty, or put there by a scan or a preset rather than typed."""
@@ -1979,7 +2060,15 @@ class SubmitDialog(QDialog):
                         input_scan.format_memory(found.memory_mb) or self._preset_memory
                     )
                 if self._scan_may_replace_cpus(preset.cpus_per_task):
-                    individual.cpus_per_task = found.cores or max(1, self._preset_cpus)
+                    base = preset.ntasks if self._ntasks_by_hand else self._preset_ntasks
+                    split = (base, max(1, self._preset_cpus))
+                    if found.cores:
+                        split = self._split_cores(host, found, base)
+                    if split is None:
+                        raise ValueError(
+                            f"{os.path.basename(path)}: {self._cores_do_not_divide(found, base)}"
+                        )
+                    individual.ntasks, individual.cpus_per_task = split
             overrun = self._resource_overrun(host, individual)
             if host.is_job_server:
                 overrun = self._server_resource_overrun(server_resources, individual)

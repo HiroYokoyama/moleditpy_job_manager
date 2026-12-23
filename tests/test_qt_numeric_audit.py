@@ -20,7 +20,7 @@ class TestAudit(ServiceTestCase):
         from job_manager.submit_dialog import SubmitDialog
 
         with open(self.input_path, "w", encoding="utf-8") as handle:
-            handle.write("! HF\n%pal nprocs 2048 end\n")
+            handle.write("%nprocshared=2048\n# HF/STO-3G\n")
         dialog = SubmitDialog(self.service)
         self.addCleanup(dialog.deleteLater)
         dialog._apply_scanned_resources(self.input_path)
