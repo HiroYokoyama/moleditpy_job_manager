@@ -20,7 +20,7 @@ Bugs that produced wrong results without any visible error are marked
   to a preset with 8 tasks requested 64 cores (`--ntasks=8 --cpus-per-task=8`,
   `ppn=64`); it now requests 8. The cores are shared among the tasks, also when
   *Tasks* is changed afterwards and in a batch. A number that the tasks cannot
-  share evenly is not submitted, with an explanation.
+  share evenly is rounded up, and the wizard says so.
 - ORCA inputs on a SLURM host request their cores as tasks: `--ntasks=8`
   instead of `--ntasks=1 --cpus-per-task=8`, which gave ORCA's own `mpirun` one
   slot ("not enough slots available"). *Tasks* typed by hand are kept.

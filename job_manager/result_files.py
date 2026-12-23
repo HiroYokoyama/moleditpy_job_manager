@@ -351,6 +351,10 @@ def local_copy_state(job: Job, path: str, claims: Dict[str, List[Job]]) -> str:
     # same .xyz name, at the same size, within a second of each other.
     for other in claims.get(key, ()):
         theirs = _saved_stamp(other, key)
+        if _same_remote_file(job, other):
+            if _same_file(theirs, now):
+                return LOCAL_OWN
+            continue
         if theirs is not None:
             replaced = (
                 mine is None
@@ -365,6 +369,14 @@ def local_copy_state(job: Job, path: str, claims: Dict[str, List[Job]]) -> str:
         if replaced:
             return LOCAL_OTHER
     return LOCAL_OWN if mine is None or _same_file(mine, now) else LOCAL_CHANGED
+
+
+def _same_remote_file(job: Job, other: Job) -> bool:
+    """Whether two jobs ran in one directory on the host, which the user
+    prepared: a file there is the same one for both, whoever fetched it."""
+    return bool(
+        job.remote_dir and job.host_id == other.host_id and job.remote_dir == other.remote_dir
+    )
 
 
 def _ended(job: Job) -> float:

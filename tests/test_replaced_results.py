@@ -138,6 +138,14 @@ class TestJobFilesOfAnOlderJob(unittest.TestCase):
         dialog, _ = self.dialog(self.first)
         self.assertTrue(dialog._all_items[0].data(0, IS_REMOTE_ROLE))
 
+    def test_a_file_that_could_not_be_read_keeps_no_older_stamp(self):
+        with patch("job_manager.service.file_stamp", return_value=None):
+            self.assertTrue(self.service.download(self.second))
+        self.assertEqual(self.second.download_stamps, {})
+        self.store.jobs.pop(self.first.id)
+        dialog, _ = self.dialog(self.second)
+        self.assertEqual(self.rows(dialog), [("mol.out", "Local")])
+
     def test_the_stamps_survive_the_saved_list_and_stay_out_of_the_record(self):
         self.store.save_jobs()
         reread = JobStore(os.path.join(self.tmp, "store"))

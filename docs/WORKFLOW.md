@@ -606,8 +606,9 @@ have already typed.
 
 A queue reserves *Tasks* × *CPUs per task* cores, so the input's cores are
 shared among the tasks: 8 cores with *Tasks* at 2 give 4 CPUs per task. Cores
-that the tasks cannot share evenly are not submitted; the wizard says so and
-you change *Tasks* or untick the box. **ORCA on SLURM** gets its cores as
+that the tasks cannot share evenly are rounded up (6 cores with *Tasks* at 4
+request 8), and the wizard says so. For the other files of a batch the note
+goes to the message list of the Job Manager window. **ORCA on SLURM** gets its cores as
 *Tasks*, with one CPU each, because ORCA starts its own `mpirun` and Open MPI
 takes one slot per SLURM task. *Tasks* typed by hand stay as typed.
 

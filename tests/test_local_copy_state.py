@@ -92,6 +92,20 @@ class TestLocalCopyState(unittest.TestCase):
         self.assertEqual(self.state(first, second), LOCAL_OWN)
         self.assertEqual(self.state(second, first), LOCAL_OWN)
 
+    def test_jobs_in_one_directory_on_the_host_share_its_files(self):
+        # "Work already on the host": the second job fetched the first one's
+        # output again along with its own.
+        for stamped in (True, False):
+            with self.subTest(stamped=stamped):
+                first, second = (
+                    Job(id=name, host_id="h", remote_dir="/data/prepared", finished_at=ended)
+                    for name, ended in (("a", 100.0), ("b", 200.0))
+                )
+                self.download(first, "same file", 1000, stamped=stamped)
+                self.download(second, "same file", 2000, stamped=stamped)
+                self.assertEqual(self.state(first, second), LOCAL_OWN)
+                self.assertEqual(self.state(second, first), LOCAL_OWN)
+
     def test_a_malformed_stamp_is_no_stamp(self):
         job = Job(id="a")
         self.download(job, "B3LYP", 1000)

@@ -1356,6 +1356,7 @@ class SubmitDialog(QDialog):
         if not found.found:
             return
         filled = []
+        rounded = ""
         memory = self.txt_memory.text().strip()
         if found.memory_mb and self._scan_may_replace_memory(memory):
             self._scanned_memory = input_scan.format_memory(found.memory_mb)
@@ -1363,35 +1364,25 @@ class SubmitDialog(QDialog):
             filled.append(f"memory {self._scanned_memory}")
         cpus = self.spin_cpus.value()
         if found.cores > 0 and self._scan_may_replace_cpus(cpus):
-            base = self._base_ntasks()
-            split = self._split_cores(self.current_host(), found, base)
-            if split is None:
-                # The numbers without the input, not the ones an earlier file
-                # or another Tasks left behind.
-                ntasks, cpus = base, max(self._preset_cpus, 1)
-                self._resource_scan_error = self._cores_do_not_divide(found, ntasks)
+            ntasks, cpus = self._split_cores(self.current_host(), found, self._base_ntasks())
+            if ntasks == 1:
+                filled.append(f"{cpus} CPUs")
             else:
-                ntasks, cpus = split
-                if ntasks == 1:
-                    filled.append(f"{cpus} CPUs")
-                else:
-                    each = "" if cpus == 1 else f" with {cpus} CPUs each"
-                    filled.append(f"{found.cores} cores as {ntasks} tasks{each}")
+                each = "" if cpus == 1 else f" with {cpus} CPUs each"
+                filled.append(f"{found.cores} cores as {ntasks} tasks{each}")
+            rounded = self._rounded_up(found, ntasks, cpus)
             self._write_ntasks(ntasks)
             self._scanned_cpus = cpus
             set_spin_value(self.spin_cpus, cpus, extend=True)
-        if self._resource_scan_error:
-            self.lbl_scanned.setText(self._resource_scan_error)
-            self.lbl_scanned.setVisible(True)
-        elif filled:
+        if filled:
             self.lbl_scanned.setText(
                 f"Read from the {found.program} input: {', '.join(filled)}. "
-                "Untick to enter them by hand."
+                f"{rounded}Untick to enter them by hand."
             )
             self.lbl_scanned.setVisible(True)
 
     def _split_cores(self, host: Optional[HostProfile], found, ntasks: int):
-        """An input's cores as (tasks, CPUs per task) on ``host``, or None.
+        """An input's cores as (tasks, CPUs per task) on ``host``.
 
         ORCA starts its own mpirun, and under SLURM Open MPI takes one slot per
         task whatever --cpus-per-task says: with one task it stopped with "not
@@ -1407,11 +1398,13 @@ class SubmitDialog(QDialog):
         return input_scan.split_cores(found.cores, ntasks, as_tasks)
 
     @staticmethod
-    def _cores_do_not_divide(found, ntasks: int) -> str:
+    def _rounded_up(found, ntasks: int, cpus: int) -> str:
+        """What to say when the tasks cannot share the cores evenly, or ""."""
+        if ntasks * cpus <= found.cores:
+            return ""
         return (
-            f"The {found.program} input asks for {found.cores} core(s), which cannot be "
-            f"shared among {ntasks} tasks. Change Tasks, or untick "
-            "'Take these two from the input file' and enter the CPUs by hand."
+            f"{ntasks} tasks cannot share {found.cores} core(s) evenly, so "
+            f"{ntasks * cpus} are requested; change Tasks for an exact request. "
         )
 
     def _base_ntasks(self) -> int:
@@ -2047,6 +2040,7 @@ class SubmitDialog(QDialog):
         with nothing special-cased here.
         """
         prepared = []
+        rounded_up = []
         for path in files:
             individual = copy.deepcopy(preset)
             if self.chk_scan_resources.isChecked():
@@ -2064,10 +2058,9 @@ class SubmitDialog(QDialog):
                     split = (base, max(1, self._preset_cpus))
                     if found.cores:
                         split = self._split_cores(host, found, base)
-                    if split is None:
-                        raise ValueError(
-                            f"{os.path.basename(path)}: {self._cores_do_not_divide(found, base)}"
-                        )
+                        rounded = self._rounded_up(found, *split)
+                        if rounded:
+                            rounded_up.append(f"{os.path.basename(path)}: {rounded.strip()}")
                     individual.ntasks, individual.cpus_per_task = split
             overrun = self._resource_overrun(host, individual)
             if host.is_job_server:
@@ -2091,6 +2084,9 @@ class SubmitDialog(QDialog):
                 note=self.txt_note.text(),
                 **self._download_choices(),
             )
+        # The form shows this for the first file only.
+        for note in rounded_up:
+            self.service.message.emit(note)
         self._remember(host, preset)
 
     def _remember(self, host: HostProfile, preset: SubmitPreset) -> None:

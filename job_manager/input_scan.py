@@ -26,7 +26,7 @@ from __future__ import annotations
 import codecs
 import logging
 import re
-from typing import NamedTuple, Optional, Tuple
+from typing import NamedTuple, Tuple
 
 #: Enough of a file to hold any header block, and small enough that scanning a
 #: directory of inputs costs nothing. Every directive here is in the preamble.
@@ -214,12 +214,13 @@ def scan_text(text: str) -> Resources:
     return Resources()
 
 
-def split_cores(cores: int, ntasks: int, as_tasks: bool = False) -> Optional[Tuple[int, int]]:
-    """``(tasks, CPUs per task)`` that together ask for exactly ``cores``.
+def split_cores(cores: int, ntasks: int, as_tasks: bool = False) -> Tuple[int, int]:
+    """``(tasks, CPUs per task)`` that together ask for ``cores``.
 
     Every queue multiplies the two, so an input's core count written into CPUs
     per task next to a preset's eight tasks asked for eight times as many.
-    None when ``ntasks`` does not divide ``cores``.
+    Rounded up when ``ntasks`` does not divide ``cores``: a few cores too many
+    are idle, too few would run the job on cores it does not have.
 
     ``as_tasks`` is for a program that starts its own MPI processes on a queue
     that counts tasks: each core then has to be a task.
@@ -227,7 +228,7 @@ def split_cores(cores: int, ntasks: int, as_tasks: bool = False) -> Optional[Tup
     if as_tasks:
         return cores, 1
     ntasks = max(1, int(ntasks or 1))
-    return None if cores % ntasks else (ntasks, cores // ntasks)
+    return ntasks, -(-cores // ntasks)
 
 
 def scan(path: str) -> Resources:

@@ -66,25 +66,24 @@ class TestWithTasksInThePreset(ScannedCores):
         self.assertEqual(self.request(dialog), (2, 4))
         self.assertIn("8 cores as 2 tasks with 4 CPUs each", dialog.lbl_scanned.text())
 
-    def test_cores_the_tasks_cannot_share_are_not_submitted(self):
-        dialog = self.dialog(make_preset(ntasks=8, cpus_per_task=1))
-        path = self.input(ORCA, 6)
-        dialog.add_files([path])
+    def test_cores_the_tasks_cannot_share_are_rounded_up_and_said_so(self):
+        dialog = self.dialog(make_preset(ntasks=4, cpus_per_task=1, command_template="run"))
+        dialog.add_files([self.input(ORCA, 6)])
 
-        self.assertEqual(self.request(dialog), (8, 1))
-        self.assertIn("6 core(s)", dialog.lbl_scanned.text())
+        self.assertEqual(self.request(dialog), (4, 2))
+        self.assertIn("4 tasks cannot share 6 core(s) evenly", dialog.lbl_scanned.text())
+        self.assertIn("8 are requested", dialog.lbl_scanned.text())
         with (
             patch("job_manager.submit_dialog.QMessageBox.warning") as warning,
             patch.object(self.service, "submit") as submit,
         ):
             dialog._submit()
-        warning.assert_called_once()
-        submit.assert_not_called()
+        warning.assert_not_called()
+        submit.assert_called_once()
 
-        # Changing Tasks is one way out of it.
         dialog.spin_ntasks.setValue(6)
         self.assertEqual(self.request(dialog), (6, 1))
-        self.assertEqual(dialog._resource_scan_error, "")
+        self.assertNotIn("evenly", dialog.lbl_scanned.text())
 
     def test_tasks_changed_after_the_file_share_its_cores(self):
         dialog = self.dialog()
@@ -119,14 +118,18 @@ class TestWithTasksInThePreset(ScannedCores):
         sent = [call.args[1] for call in submit.call_args_list]
         self.assertEqual([(p.ntasks, p.cpus_per_task) for p in sent], [(2, 2), (2, 4)])
 
-    def test_a_batch_file_the_tasks_cannot_share_stops_the_batch(self):
+    def test_a_batch_file_the_tasks_cannot_share_is_named(self):
         dialog = self.dialog(make_preset(ntasks=4, cpus_per_task=1))
         files = [self.input(ORCA, 4, "a.inp"), self.input(ORCA, 6, "b.inp")]
         dialog.add_files(files)
+        said = []
+        self.service.message.connect(said.append)
         with patch.object(self.service, "submit", Mock()) as submit:
-            with self.assertRaisesRegex(ValueError, "b.inp.*6 core"):
-                dialog._submit_batch(self.host, dialog.collect_preset(), files)
-        submit.assert_not_called()
+            dialog._submit_batch(self.host, dialog.collect_preset(), files)
+        sent = [call.args[1] for call in submit.call_args_list]
+        self.assertEqual([(p.ntasks, p.cpus_per_task) for p in sent], [(4, 1), (4, 2)])
+        self.assertEqual(len(said), 1)
+        self.assertIn("b.inp: 4 tasks cannot share 6 core(s)", said[0])
 
 
 class TestOrcaOnSlurm(ScannedCores):

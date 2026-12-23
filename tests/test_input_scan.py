@@ -246,8 +246,9 @@ class TestSplitCores(unittest.TestCase):
         self.assertEqual(split_cores(8, 2), (2, 4))
 
     def test_tasks_that_do_not_divide_the_cores(self):
-        self.assertIsNone(split_cores(6, 8))
-        self.assertIsNone(split_cores(12, 8))
+        # Rounded up: never fewer cores than the input runs on.
+        self.assertEqual(split_cores(6, 8), (8, 1))
+        self.assertEqual(split_cores(12, 8), (8, 2))
 
     def test_as_tasks(self):
         self.assertEqual(split_cores(8, 1, as_tasks=True), (8, 1))
