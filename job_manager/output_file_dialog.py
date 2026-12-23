@@ -43,6 +43,7 @@ from .result_files import (
     LOCAL_OTHER,
     LOCAL_OWN,
     downloads_of_others,
+    is_result_copy,
     local_copy_state,
 )
 from .theme import apply_theme, mark_muted
@@ -577,6 +578,10 @@ class OutputFileSelectorDialog(QDialog):
         if len(parts) == 1:
             for path in self.job.input_files or []:
                 if path and os.path.basename(path) == parts[0] and os.path.isfile(path):
+                    # The job may have written its own version of the input.
+                    for result in self.job.downloaded_files or []:
+                        if is_result_copy(result, path) and os.path.isfile(result):
+                            return os.path.normpath(result)
                     return os.path.normpath(path)
         inputs = [p for p in self.job.input_files or [] if p]
         folder = self.job.local_dir or (os.path.dirname(inputs[0]) if inputs else "")

@@ -200,6 +200,9 @@ def test_backend_set_note_tail_fetch_and_poll_sync(tmp_path):
             if self.fail_meta and relative.startswith("."):
                 raise RuntimeError("old server")
             self.downloaded.append((job_id, relative, str(target)))
+            if relative == "water.inp":
+                with open(target, "w", encoding="utf-8") as handle:
+                    handle.write("input")
 
     client = FakeClient()
     backend = JobServerBackend.__new__(JobServerBackend)
@@ -239,7 +242,9 @@ def test_backend_set_note_tail_fetch_and_poll_sync(tmp_path):
     fetched = backend.fetch(job, tmp_path, ["*.inp", "*.out"])
     assert str(tmp_path / "water.inp") in fetched
     assert str(tmp_path / "water.out") in fetched
-    assert all(rel != "water.inp" for _, rel, _ in client.downloaded)
+    # The input is compared with the server's copy and never written over.
+    assert all(target != str(input_file) for _, _, target in client.downloaded)
+    assert str(input_file) in fetched
     assert any(rel == "water.out" for _, rel, _ in client.downloaded)
 
     # poll syncs remote note (with history) and cleared after_job

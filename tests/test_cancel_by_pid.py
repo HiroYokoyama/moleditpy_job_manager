@@ -11,12 +11,14 @@ import shutil
 import tempfile
 import unittest
 import unittest.mock
+from unittest.mock import Mock, patch
 
 import pytest
 
 from job_manager import runner
 from job_manager.models import (
     MODE_LANES,
+    MODE_RUNNER,
     SCHEDULER_SHELL,
     SCHEDULER_WINDOWS,
     STATE_CANCELLED,
@@ -119,6 +121,52 @@ class TestTheServiceLeavesAFinishedJobToThePoll(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertTrue(any("already finished" in message for message in messages))
         primed.assert_called_once_with(self.host.id)
+
+
+class TestCancelInAQueue(unittest.TestCase):
+    def test_a_finished_job_is_left_to_the_poll(self):
+        host = make_host(scheduler="slurm")
+        transport = FakeTransport(host).when(MARK, stdout=f"{MARK}\n0\n")
+        self.assertFalse(runner.cancel_job(transport, host, running_job()))
+        self.assertFalse(transport.ran("scancel"))
+
+    def test_a_helper_job_that_failed_releases_nothing(self):
+        case = TestTheServiceLeavesAFinishedJobToThePoll()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.host.concurrency_mode = MODE_RUNNER
+        case.transport.clear_rules()
+        case.transport.when(MARK, stdout=f"{MARK}\n1\n")
+        job, waiting = running_job(), running_job()
+        job.host_id = waiting.host_id = case.host.id
+        waiting.id, waiting.after_job_id, waiting.state = "j2", job.id, "PENDING"
+        case.store.add_job(job)
+        case.store.add_job(waiting)
+        with (
+            patch.object(case.service.poller, "prime"),
+            patch("job_manager.service.release_in_runner") as released,
+        ):
+            case.service.cancel(job)
+        released.assert_not_called()
+        self.assertNotEqual(job.state, "CANCELLED")
+
+    def test_a_job_server_job_that_ended_is_left_to_the_poll(self):
+        case = TestTheServiceLeavesAFinishedJobToThePoll()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.host.backend = "job_server"
+        job = running_job()
+        job.host_id = case.host.id
+        case.store.add_job(job)
+        backend = Mock()
+        backend.cancel.return_value = {"state": "DONE"}
+        with (
+            patch.object(case.service.poller, "prime") as primed,
+            patch("job_manager.server_backend.backend_for", return_value=backend),
+        ):
+            case.service.cancel(job)
+        self.assertEqual(job.state, STATE_RUNNING)
+        primed.assert_called_once_with(case.host.id)
 
 
 if __name__ == "__main__":

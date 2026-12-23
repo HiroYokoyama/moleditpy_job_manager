@@ -158,19 +158,20 @@ as does one whose input directory has since gone.
 
 An input file is never overwritten by a downloaded result of the same name, so
 a fetch pattern of `*.xyz` against an input called `mol.xyz` leaves your file
-alone.
+alone. When the job wrote its own version of that file, as an ORCA optimisation
+started from `mol.xyz` does, it is saved beside it as `mol.result.xyz`.
 
 **The wrapper's own `job.log` is not downloaded.** It holds whatever the command
 wrote to stdout and stderr, while the calculation's real output is the file the
 command was told to write — and `*.log` in the default patterns is there for
 Gaussian's output, which is a different file. It stays on the host, where **Tail
-Log** reads it live. Name it exactly in the fetch patterns, or clear the patterns
-altogether, and it comes back like anything else.
+Log** reads it live. Name it exactly in the fetch patterns and it comes back
+like anything else.
 
-**A job that failed keeps its log**, because then it is usually the only
-evidence there is — it holds the stderr nothing else recorded. So does a
-download asked for while the job is still running, which is normally asked for
-to read exactly that.
+This also holds for a job that failed: its log, often the only place with the
+stderr, stays in the job's directory on the host. Read it with **Log**, or name
+it exactly to keep a copy here. An input named `job.*` (Gaussian writes
+`job.log` for `job.gjf`) makes the wrapper use `moleditpy_wrapper.log` instead.
 
 ### Placeholders
 
@@ -617,12 +618,13 @@ takes one slot per SLURM task. *Tasks* typed by hand stay as typed.
 | ORCA | `%maxcore` × `%pal nprocs` (or `! PALn`) |
 | Gaussian | `%mem`, `%nprocshared` |
 | Psi4 | `memory 8 GB` (also `GiB`, `MiB`) |
-| NWChem | `memory total 4000 mb` |
+| NWChem | `memory total 4000 mb` × *Tasks* × *CPUs per task* |
 | Q-Chem | `MEM_TOTAL` |
 | GAMESS | Not read: `MWORDS` is per process, and the process count is not in the input |
 
 **ORCA's `%maxcore` is per core**, which is the trap here: `%maxcore 3000` with
-`%pal nprocs 8` is a 24 GB job, not a 3 GB one. Gaussian's `%mem` is a total
+`%pal nprocs 8` is a 24 GB job, not a 3 GB one. NWChem's `memory` is for each
+process, also when it says `total`. Gaussian's `%mem` is a total
 and is taken as one. Anything the wizard cannot read leaves the fields alone
 rather than guessing.
 
@@ -935,7 +937,7 @@ still there. The list is written into that folder as `rebuilt_<date>.pmejdb`,
 so it travels with the results, and it is marked reconstructed: read only,
 for the reasons above.
 
-A folder that holds a job's record (`.moleditpy_job.json`, see
+A folder that holds a job's record (`.moleditpy_job_<job id>.json`, see
 [DATA_FILES.md](DATA_FILES.md#the-record-beside-each-job)) comes back whole
 instead of inferred: name, host, queue id, preset, note and note history, and
 its outcome from the sentinel or the record's own history. The host profile is

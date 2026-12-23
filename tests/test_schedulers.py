@@ -346,6 +346,28 @@ class TestSge(ScriptContractMixin, unittest.TestCase):
         out = 'Your job 4711 ("myjob") has been submitted\n'
         self.assertEqual(self.scheduler.parse_submit_output(out, ""), "4711")
 
+    def test_memory_is_divided_by_the_slots(self):
+        # SGE counts h_vmem once for every slot of the parallel environment.
+        for memory, slots, expected in (
+            ("24G", 8, "3G"),
+            ("20G", 8, "2560M"),
+            ("1001M", 2, "501M"),
+            ("8G", 1, "8G"),
+        ):
+            with self.subTest(memory=memory, slots=slots):
+                preset = SubmitPreset(memory=memory, extra_directives=[f"#$ -pe smp {slots}"])
+                lines = self.scheduler.directives("job", preset, "job.log")
+                self.assertIn(f"#$ -l h_vmem={expected}", lines)
+
+    def test_cores_without_a_parallel_environment_are_warned_about(self):
+        preset = SubmitPreset(cpus_per_task=8)
+        self.assertIn("-pe smp 8", self.scheduler.request_warning(preset))
+        self.assertEqual(self.scheduler.request_warning(preset, "-l f_node=1"), "")
+        preset.extra_directives = ["#$ -pe smp 8"]
+        self.assertEqual(self.scheduler.request_warning(preset), "")
+        self.assertEqual(self.scheduler.request_warning(SubmitPreset()), "")
+        self.assertEqual(get_scheduler("slurm").request_warning(SubmitPreset(ntasks=8)), "")
+
     def test_parse_array_submit_output(self):
         out = 'Your job-array 4712.1-10:1 ("j") has been submitted\n'
         self.assertEqual(self.scheduler.parse_submit_output(out, ""), "4712")

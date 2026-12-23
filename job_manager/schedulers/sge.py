@@ -6,6 +6,7 @@ layout, so it gets its own parser.
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from typing import Dict, Iterable, List, Sequence
@@ -20,6 +21,7 @@ from .base import (
     canonical_state,
     memory_request,
     register,
+    requested_cores,
     user_argument,
 )
 
@@ -50,6 +52,31 @@ _STATE_MAP: Dict[str, str] = {
 }
 
 
+#: ``-pe smp 8``, in a directive or an option; of a range, the smaller end.
+_PE_RE = re.compile(r"(?:^|\s)-pe\s+\S+\s+(\d+)")
+_MEMORY_RE = re.compile(r"(\d+(?:\.\d+)?)([A-Za-z]?)")
+
+
+def requested_slots(preset: SubmitPreset) -> int:
+    """Slots of the parallel environment the preset asks for; 0 without one."""
+    for text in [*(preset.extra_directives or []), preset.submit_options or ""]:
+        match = _PE_RE.search(text)
+        if match:
+            return int(match.group(1))
+    return 0
+
+
+def memory_per_slot(memory: str, slots: int) -> str:
+    """``24G`` for 8 slots -> ``3G``. SGE counts h_vmem once for every slot."""
+    match = _MEMORY_RE.fullmatch(memory)
+    if slots <= 1 or not match:
+        return memory
+    value, unit = float(match.group(1)), match.group(2)
+    while value % slots and unit.upper() in ("T", "G"):
+        value, unit = value * 1024, {"T": "G", "G": "M"}[unit.upper()]
+    return f"{math.ceil(value / slots)}{unit}"
+
+
 def sge_job_name(job_name: str) -> str:
     """A name ``-N`` accepts: not starting with a digit, which SGE would
     take for a job id (``-hold_jid`` accepts either)."""
@@ -76,7 +103,8 @@ class SgeScheduler(Scheduler):
         if preset.walltime:
             lines.append(f"#$ -l h_rt={preset.walltime}")
         if preset.memory:
-            lines.append(f"#$ -l h_vmem={memory_request(preset.memory, _MEMORY_UNITS, 'M')}")
+            memory = memory_request(preset.memory, _MEMORY_UNITS, "M")
+            lines.append(f"#$ -l h_vmem={memory_per_slot(memory, requested_slots(preset))}")
         if preset.queue:
             lines.append(f"#$ -q {preset.queue}")
         if preset.account:
@@ -84,6 +112,18 @@ class SgeScheduler(Scheduler):
         # The parallel environment name is site-specific; anything beyond a
         # plain serial job belongs in the preset's extra directives.
         return lines
+
+    def request_warning(self, preset: SubmitPreset, host_options: str = "") -> str:
+        cores = requested_cores(preset)
+        # A site that sells whole nodes by resource type (-l f_node=1) has no -pe.
+        asked = [*(preset.extra_directives or []), preset.submit_options or "", host_options or ""]
+        if cores <= 1 or any(re.search(r"(?:^|\s)-(?:pe|l)\s", text) for text in asked):
+            return ""
+        return (
+            f"SGE is not told about the {cores} cores: its parallel environment has a name "
+            "of its own at every site. Without it the job gets one slot. Add a line such as "
+            f"'#$ -pe smp {cores}' to the extra directives."
+        )
 
     def submit_command(
         self, script_name: str, log_file: str, extra_args: Sequence[str] = ()

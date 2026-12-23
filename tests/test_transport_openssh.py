@@ -1,10 +1,12 @@
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from job_manager.transport import create_transport
+from job_manager.transport import create_transport, openssh
 from job_manager.transport.base import CommandResult, HostKeyRejected, TransportError
 from job_manager.transport.openssh import OpenSSHTransport
 
@@ -24,7 +26,16 @@ class OpenSSHTestCase(unittest.TestCase):
         self.transport = OpenSSHTransport(self.host)
 
     def run_with(self, *args, completed=None, side_effect=None, method="run"):
-        with patch("subprocess.run") as mocked:
+        # A download runs through a loop of its own; see _run_while_growing.
+        with (
+            patch("subprocess.run") as mocked,
+            patch(
+                "job_manager.transport.openssh._run_while_growing",
+                side_effect=lambda argv, timeout, path, options: mocked(
+                    argv, timeout=timeout, **options
+                ),
+            ),
+        ):
             if side_effect is not None:
                 mocked.side_effect = side_effect
             else:
@@ -161,6 +172,32 @@ class TestTransfers(OpenSSHTestCase):
             self.run_with(
                 self.local, "/r/a", completed=_Completed(1, "", "No such file"), method="upload"
             )
+
+    def test_an_upload_gets_time_for_its_size(self):
+        with patch("job_manager.transport.openssh._size", return_value=10**9):
+            self.run_with("/local/mol.gbw", "/remote/mol.gbw", method="upload")
+        self.assertGreaterEqual(self.kwargs["timeout"], 10_000)
+
+    def _download_process(self, script, path):
+        return openssh._run_while_growing([sys.executable, "-c", script, path], 1, path, {})
+
+    def test_a_growing_download_is_not_stopped(self):
+        path = os.path.join(tempfile.mkdtemp(prefix="scp_"), "b.out")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), ignore_errors=True)
+        script = (
+            "import sys, time\n"
+            "with open(sys.argv[1], 'wb', buffering=0) as handle:\n"
+            "    for _ in range(12):\n"
+            "        handle.write(b'x')\n"
+            "        time.sleep(0.25)\n"
+        )
+        self.assertEqual(self._download_process(script, path).returncode, 0)
+        self.assertEqual(os.path.getsize(path), 12)
+
+    def test_a_stalled_download_is_stopped(self):
+        path = os.path.join(tempfile.gettempdir(), "never_written_by_scp")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self._download_process("import time; time.sleep(60)", path)
 
     def test_download_creates_the_local_directory(self):
         target = os.path.join(self.tmp, "deep", "b.out")

@@ -85,6 +85,13 @@ class TestMatchingAnInputFile(unittest.TestCase):
     def test_an_unambiguous_extension_is_suggested(self):
         self.assertEqual(suggest("mol.nw").label, "NWChem")
 
+    def test_on_a_job_server_the_cpus_are_the_processes(self):
+        # It takes one task only, so {ntasks} there is always 1.
+        for template in templates_for("mol.nw", job_server=True):
+            self.assertNotIn("{ntasks}", template.command)
+        self.assertIn("{cpus}", suggest("mol.nw", job_server=True).command)
+        self.assertIn("{ntasks}", suggest("mol.nw").command)
+
     def test_an_unknown_extension_suggests_nothing(self):
         self.assertIsNone(suggest("mol.qqq"))
         self.assertIsNone(suggest(""))

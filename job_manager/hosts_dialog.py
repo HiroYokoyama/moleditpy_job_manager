@@ -901,6 +901,34 @@ class HostsDialog(QDialog):
             QMessageBox.warning(self, title, str(exc))
             return None
 
+    def _confirm_with_active_jobs(self, host: HostProfile, changed: HostProfile) -> bool:
+        """Ask before a change that makes running jobs impossible to find.
+
+        They are looked for where the profile says now, so after a new remote
+        root or queue they read LOST although they still run.
+        """
+        moved = (
+            changed.scheduler != host.scheduler
+            or changed.is_job_server != host.is_job_server
+            or changed.is_local != host.is_local
+            or changed.uses_remote_runner != host.uses_remote_runner
+            or (changed.uses_remote_runner and changed.remote_root != host.remote_root)
+        )
+        active = [job for job in self.store.jobs.values() if job.host_id == host.id]
+        active = [job for job in active if job.is_active and job.remote_job_id]
+        if not moved or not active:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Save host",
+            f"{len(active)} job(s) on {host.name} have not finished. With another Remote root or "
+            "Queueing they can no longer be found: they are marked LOST and not downloaded, "
+            "although they go on running.\n\nSave the change anyway?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
     def _save_current(self, reload: bool = True) -> Optional[HostProfile]:
         """Write the form to the selected profile.
 
@@ -914,7 +942,8 @@ class HostsDialog(QDialog):
             return None
         # Checked on a copy first: the profile is the one in the store, and a
         # URL that failed half-way through left it holding the bad value.
-        if self._collected_copy(host, "Save host") is None:
+        changed = self._collected_copy(host, "Save host")
+        if changed is None or not self._confirm_with_active_jobs(host, changed):
             return None
         self._collect(host)
         self.store.add_host(host)
@@ -944,7 +973,8 @@ class HostsDialog(QDialog):
         fight a control whose state is being read back from the host.
         """
         host = self._current or self._selected_host()
-        if host is None or self._collected_copy(host, "Save host") is None:
+        changed = None if host is None else self._collected_copy(host, "Save host")
+        if changed is None or not self._confirm_with_active_jobs(host, changed):
             return None
         self._collect(host)
         self.store.save_settings()

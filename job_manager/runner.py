@@ -225,7 +225,18 @@ def input_name_for(job: Job, local_files: Sequence[str]) -> str:
     return name
 
 
-def name_job_files(job: Job, scheduler) -> None:
+def _default_log_name(job: Job, local_files: Sequence[str]) -> str:
+    """``job.log``, unless the input's own output would have that name.
+
+    Gaussian writes ``job.log`` for ``job.gjf``. Both went into one file, and
+    a download leaves the wrapper's log on the host.
+    """
+    names = [os.path.basename(path) for path in local_files] + [job.remote_input or ""]
+    stems = {os.path.splitext(remote_paths.basename(name))[0].casefold() for name in names}
+    return DEFAULT_LOG_NAME if "job" not in stems else "moleditpy_wrapper.log"
+
+
+def name_job_files(job: Job, scheduler, local_files: Sequence[str] = ()) -> None:
     """Decide what the wrapper writes, and under what names.
 
     In a directory this plugin made for the job, the shared defaults are
@@ -236,7 +247,7 @@ def name_job_files(job: Job, scheduler) -> None:
     written there carries the job id.
     """
     if not job.remote_dir_provided:
-        job.log_file = safe_relative_name(job.log_file) or DEFAULT_LOG_NAME
+        job.log_file = safe_relative_name(job.log_file) or _default_log_name(job, local_files)
         job.script_name = safe_relative_name(job.script_name)
         job.sentinel_name = safe_relative_name(job.sentinel_name)
         return
@@ -349,7 +360,7 @@ def submit_job(
     if not (preset.command_template or "").strip():
         raise ValueError("No command to run")
 
-    name_job_files(job, scheduler)
+    name_job_files(job, scheduler, local_files)
     # Before the directory is made and anything is uploaded: a name that cannot
     # go into the command line is not a job, and leaving its files on the host
     # would be litter nobody goes back for.
@@ -630,7 +641,7 @@ def submit_to_runner(
     remote_runner.require_entry(remote_runner.entry_name(1, job.id, flavour.ENTRY_SUFFIX))
     if after_job is not None:
         remote_runner.require_entry(remote_runner.entry_name(1, after_job.id, flavour.ENTRY_SUFFIX))
-    name_job_files(job, scheduler)
+    name_job_files(job, scheduler, local_files)
     # Before anything is uploaded; see submit_job.
     input_name = input_name_for(job, local_files)
     check_job_file_conflicts(job, scheduler, local_files, relay_filenames)
@@ -707,12 +718,20 @@ def submit_to_runner(
     if force:
         job.force_run = True
 
-    # Only now: a runner started before the job was queued could empty the
-    # queue and exit before it arrived.
-    _start_runner(transport, host, script_name, "The job was queued")
-
     job.remote_job_id = entry
     job.submitted_at = time.time()
+    # Only now: a runner started before the job was queued could empty the
+    # queue and exit before it arrived.
+    try:
+        _start_runner(transport, host, script_name, "The job was queued")
+    except TransportError as exc:
+        # It is in the queue, and the next submission starts it. Reported as
+        # failed it was submitted again, and then ran twice.
+        logging.warning("Job Manager: helper not started for %s", job.name, exc_info=True)
+        job.last_error = (
+            f"{exc} The job is waiting in the queue and starts with the next submission to "
+            "this host; do not submit it again. Cancel it if it should not run."
+        )
     job.touch(STATE_SUBMITTED)
     record_submission(transport, host, job)
     return job
@@ -1145,6 +1164,14 @@ def apply_queue_limits(transport: Transport, host: HostProfile) -> None:
         )
 
 
+def has_ended(transport: Transport, job: Job) -> bool:
+    """Whether the job's exit-code file is there; the job itself is not changed."""
+    if not job.remote_dir:
+        return False
+    probe = Job.from_dict(job.to_dict())
+    return _read_sentinels(transport, [probe])[0] in (STATE_DONE, STATE_FAILED)
+
+
 def cancel_in_runner(transport: Transport, host: HostProfile, job: Job) -> None:
     """Cancel a job whether it is waiting in the queue or already running.
 
@@ -1196,27 +1223,35 @@ def poll_host(transport: Transport, host: HostProfile, jobs: Sequence[Job]) -> D
     )
     result = transport.run(status_cmd)
     # An empty queue makes squeue/qstat exit non-zero on some sites, so a
-    # failure with no output is treated as "nothing queued", not an error.
-    if not result.ok and (result.stderr or "").strip() and not (result.stdout or "").strip():
+    # failure that says nothing is treated as "nothing queued", not an error.
+    # Only a listing on stdout counts as an answer: a login file may print a
+    # banner there, and an unreachable controller then read as an empty queue.
+    queue_states = scheduler.parse_status(result.stdout)
+    listed = any(state != STATE_UNKNOWN for state in queue_states.values())
+    if not result.ok and (result.stderr or "").strip() and not listed:
         lowered = result.stderr.lower()
         if "unknown job" not in lowered and "no unfinished" not in lowered:
             raise TransportError(
                 f"Status query failed (rc={result.rc}): {result.stderr.strip()[:300]}"
             )
 
-    queue_states = scheduler.parse_status(result.stdout)
-
+    # A process id says only that some process has it: after a reboot another
+    # one can, so the exit-code file of a listed job is read as well.
+    by_pid = host.scheduler in (SCHEDULER_SHELL, SCHEDULER_WINDOWS)
     updates: Dict[str, str] = {}
-    finished: List[Job] = []
+    unsettled: List[tuple] = []
     for job in tracked:
         state = _lookup_state(queue_states, job.remote_job_id)
-        if state is None:
-            finished.append(job)
+        if state is None or (by_pid and job.remote_dir):
+            unsettled.append((job, state))
         elif state != STATE_UNKNOWN and state != job.state:
             updates[job.id] = state
 
-    if finished:
-        for job, outcome in zip(finished, _read_sentinels(transport, finished)):
+    if unsettled:
+        outcomes = _read_sentinels(transport, [job for job, _listed in unsettled])
+        for (job, listed), outcome in zip(unsettled, outcomes):
+            if listed is not None and outcome not in (STATE_DONE, STATE_FAILED):
+                outcome = listed
             if outcome != job.state:
                 updates[job.id] = outcome
     return updates
@@ -1253,25 +1288,24 @@ _ALREADY_GONE = re.compile(r"no such process|process \S+ not found", re.IGNORECA
 def cancel_job(transport: Transport, host: HostProfile, job: Job) -> bool:
     """Cancel a job in its scheduler. False when it had already finished.
 
-    The built-in modes know a job only by its pid. A job that ended since the
-    last poll leaves that pid free for the system to hand to some other
-    process, which a kill would then take down; so its exit-code file is read
-    first, and a job that has one is left for the poll to report as it ended.
+    Its exit-code file is read first, and a job that has one is left for the
+    poll to report as it ended. The built-in modes know a job only by its pid,
+    which the system may since have handed to some other process that a kill
+    would then take down.
     """
     scheduler = get_scheduler(host.scheduler)
     if not job.remote_job_id:
         return True
-    if host.scheduler in (SCHEDULER_SHELL, SCHEDULER_WINDOWS) and job.remote_dir:
-        probe = Job.from_dict(job.to_dict())
-        if _read_sentinels(transport, [probe])[0] in (STATE_DONE, STATE_FAILED):
-            return False
+    if has_ended(transport, job):
+        return False
     result = transport.run(scheduler.cancel_command(job.remote_job_id))
     if not result.ok:
         detail = (result.stderr or result.stdout).strip()
         # Already gone is a success from the user's point of view.
         lowered = detail.lower()
         if "invalid job id" in lowered or "unknown job" in lowered or _ALREADY_GONE.search(detail):
-            return True
+            # It may have ended by itself since the file was read above.
+            return not has_ended(transport, job)
         raise TransportError(f"Cancel failed: {detail[:300]}")
     return True
 
@@ -1305,6 +1339,7 @@ __all__ = [
     "download_host_paths",
     "effective_root",
     "force_in_runner",
+    "has_ended",
     "list_host_path",
     "recheck_job",
     "runner_queue",

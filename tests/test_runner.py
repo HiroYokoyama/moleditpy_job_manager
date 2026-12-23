@@ -1,9 +1,10 @@
+import hashlib
 import os
 import shutil
 import tempfile
 import unittest
 
-from job_manager import runner
+from job_manager import dialect, runner
 from job_manager.models import (
     BACKEND_LOCAL,
     SENTINEL_NAME,
@@ -16,6 +17,7 @@ from job_manager.models import (
     STATE_SUBMITTED,
     Job,
 )
+from job_manager.schedulers import get_scheduler
 from job_manager.transport.base import TransportError
 
 from .fakes import FakeTransport, make_host, make_job, make_preset
@@ -370,6 +372,21 @@ class TestPollHost(unittest.TestCase):
         self.transport.when("squeue", rc=1, stdout="100 RUNNING\n", stderr="warning")
         runner.poll_host(self.transport, self.host, [job])
 
+    def test_a_banner_does_not_hide_a_status_failure(self):
+        job = make_job(state=STATE_RUNNING)
+        self.transport.when(
+            "squeue", rc=1, stdout="Welcome to the cluster\n", stderr="slurm_load_jobs error"
+        )
+        with self.assertRaises(TransportError):
+            runner.poll_host(self.transport, self.host, [job])
+
+    def test_a_reused_process_id_does_not_keep_a_finished_job_running(self):
+        host = make_host(scheduler="shell")
+        job = make_job(remote_job_id="4321", state=STATE_RUNNING)
+        transport = FakeTransport(host).when("@@MOLEDITPY@@", stdout="@@MOLEDITPY@@\n0\n")
+        transport.when("4321", stdout="4321\n")
+        self.assertEqual(runner.poll_host(transport, host, [job]), {job.id: STATE_DONE})
+
     def test_status_failure_without_output_raises(self):
         job = make_job()
         self.transport.when("squeue", rc=2, stderr="squeue: error: Invalid user")
@@ -547,6 +564,16 @@ class TestRoundTrip(unittest.TestCase):
         self.assertEqual(sorted(os.path.basename(p) for p in downloaded), ["mol.out"])
 
 
+class TestTheWrappersLogName(unittest.TestCase):
+    def test_it_makes_way_for_the_output_of_an_input_called_job(self):
+        scheduler = get_scheduler("slurm")
+        for name, expected in (("job.gjf", "moleditpy_wrapper.log"), ("mol.gjf", "job.log")):
+            with self.subTest(name=name):
+                job = Job(name="x", remote_dir="/r")
+                runner.name_job_files(job, scheduler, [f"/opt/work/{name}"])
+                self.assertEqual(job.log_file, expected)
+
+
 class TestAnInputIsNeverOverwritten(unittest.TestCase):
     """Results land beside the input, so the input is in the target directory.
 
@@ -563,6 +590,9 @@ class TestAnInputIsNeverOverwritten(unittest.TestCase):
             handle.write("ORIGINAL")
         self.transport = FakeTransport(make_host())
         self.transport.when("ls -p -1", stdout="mol.xyz\nmol.out\n")
+        # The job left its input as it was.
+        self.digest = hashlib.sha256(b"ORIGINAL").hexdigest()
+        self.transport.when("sha256sum", stdout=f"{dialect.FILE}\n8\n{self.digest}\n")
 
     def _job(self) -> Job:
         return Job(
@@ -607,6 +637,46 @@ class TestAnInputIsNeverOverwritten(unittest.TestCase):
 
         self.assertEqual(downloaded, [os.path.join(self.tmp, "mol.xyz")])
         self.assertEqual(self._results_requested(), [])
+
+    def test_a_file_the_job_changed_is_saved_beside_the_input(self):
+        self.transport.clear_rules()
+        self.transport.when("ls -p -1", stdout="mol.xyz\nmol.out\n")
+        self.transport.when("sha256sum", stdout=f"{dialect.FILE}\n8\n{'0' * 64}\n")
+        downloaded = runner.fetch_results(self.transport, self._job(), self.tmp)
+
+        names = sorted(os.path.basename(p) for p in downloaded)
+        self.assertEqual(names, ["mol.out", "mol.result.xyz"])
+        with open(self.input, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "ORIGINAL")
+        with open(os.path.join(self.tmp, "mol.result.xyz"), encoding="utf-8") as handle:
+            self.assertIn("content of /remote/opt/mol.xyz", handle.read())
+
+    def test_an_input_edited_since_is_compared_as_it_was_sent(self):
+        job = self._job()
+        job.input_digests = {"mol.xyz": self.digest}
+        with open(self.input, "w", encoding="utf-8") as handle:
+            handle.write("edited for the next job")
+        downloaded = runner.fetch_results(self.transport, job, self.tmp)
+        self.assertIn(self.input, downloaded)
+        self.assertEqual(self._results_requested(), ["/remote/opt/mol.out"])
+
+    def test_the_result_never_replaces_another_input(self):
+        job = self._job()
+        second = os.path.join(self.tmp, "mol.result.xyz")
+        with open(second, "w", encoding="utf-8") as handle:
+            handle.write("also an input")
+        job.input_files.append(second)
+        self.transport.clear_rules()
+        self.transport.when("ls -p -1", stdout="mol.xyz\n")
+        downloaded = runner.fetch_results(self.transport, job, self.tmp)
+        self.assertEqual([os.path.basename(p) for p in downloaded], ["mol.result2.xyz"])
+
+    def test_a_file_that_could_not_be_fetched_is_named(self):
+        self.transport.fail_downloads = ("mol.out",)
+        failures = []
+        runner.fetch_results(self.transport, self._job(), self.tmp, failures=failures)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("mol.out (refused", failures[0])
 
     def test_the_same_name_elsewhere_is_downloaded_normally(self):
         # Only the job's *own* input is protected, not every file called that.

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import logging
 import os
+import re
 import tempfile
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import Callable, Collection, Dict, Iterable, List, Optional, Sequence
 
 from . import dialect, remote_paths
 from .models import (
@@ -208,10 +210,71 @@ def select_files(names: Iterable[str], globs: Sequence[str]) -> List[str]:
     return selected
 
 
+def file_digest(path: str) -> str:
+    """sha256 of a local file."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def sent_digest(job: Job, input_path: str) -> str:
+    """sha256 of an input as it was uploaded; for an older job, as it is now."""
+    known = (job.input_digests or {}).get(os.path.basename(input_path))
+    return known or file_digest(input_path)
+
+
+def is_result_copy(path: str, input_path: str) -> bool:
+    """Whether ``path`` is where :func:`fetch_beside_input` puts a result that
+    has the name of the input ``input_path``."""
+    stem, extension = os.path.splitext(os.path.basename(input_path))
+    pattern = re.escape(stem) + r"\.result\d*" + re.escape(extension)
+    return bool(re.fullmatch(pattern, os.path.basename(path), re.IGNORECASE))
+
+
+def fetch_beside_input(
+    job: Job, target: str, protected: Collection[str], download: Callable[[str], object]
+) -> str:
+    """Fetch the host's version of an input file; the path that holds it here.
+
+    ``target`` is the user's own input and is never written. A program may
+    replace the uploaded copy, as ORCA does with the ``mol.xyz`` it starts an
+    optimisation from: that result is saved as ``mol.result.xyz``. When the job
+    left the file alone, the input already here is the result.
+    """
+    parent = os.path.realpath(os.path.dirname(target))
+    with tempfile.TemporaryDirectory(prefix=".moleditpy-download-", dir=parent) as staging_dir:
+        staging = os.path.join(staging_dir, "result")
+        download(staging)
+        if file_digest(staging) == sent_digest(job, target):
+            return target
+        stem, extension = os.path.splitext(os.path.basename(target))
+        taken = {os.path.normcase(path) for path in protected}
+        number = ""
+        while True:
+            copy = os.path.join(parent, f"{stem}.result{number}{extension}")
+            if os.path.normcase(copy) not in taken:
+                break
+            number = str(int(number or 1) + 1)
+        os.replace(staging, copy)
+        return copy
+
+
 def fetch_results(
-    transport: Transport, job: Job, local_dir: str, globs: Optional[Sequence[str]] = None
+    transport: Transport,
+    job: Job,
+    local_dir: str,
+    globs: Optional[Sequence[str]] = None,
+    failures: Optional[List[str]] = None,
 ) -> List[str]:
-    """Download everything in the job directory matching the fetch globs."""
+    """Download everything in the job directory matching the fetch globs.
+
+    A file that cannot be fetched does not stop the others; ``failures``
+    collects its name and the reason.
+    """
+    from .runner import stat_host_path
+
     patterns = [p for p in (globs if globs is not None else (job.fetch_globs or [])) if p.strip()]
 
     # Only as deep as the patterns actually reach: recursion is a more
@@ -234,6 +297,9 @@ def fetch_results(
     # download chooser lists it and passes back what was ticked.
     if job.log_file and job.log_file not in patterns:
         names = [name for name in names if name != job.log_file]
+    # The record and the exit-code file come by themselves, under names of
+    # their own; see _fetch_paperwork.
+    names = [name for name in names if name not in _paperwork(job) or name in patterns]
     os.makedirs(local_dir, exist_ok=True)
     # Results are downloaded next to the input by default, so the job's own
     # inputs are sitting in the target directory -- and a fetch glob of *.xyz
@@ -259,10 +325,23 @@ def fetch_results(
         if parent and not os.path.isdir(parent):
             os.makedirs(parent, exist_ok=True)
         if os.path.realpath(target) in protected:
-            # Not written, but it is here: counted, so a download whose only
-            # match is the input does not read as "nothing downloaded".
-            logging.debug("Job Manager: not overwriting the input file %s", name)
-            downloaded.append(target)
+            remote = remote_paths.join(job.remote_dir, name)
+            try:
+                on_host = stat_host_path(transport, transport.host, remote).get("sha256")
+                if on_host and on_host == sent_digest(job, target):
+                    downloaded.append(target)
+                    continue
+                downloaded.append(
+                    fetch_beside_input(
+                        job,
+                        target,
+                        protected,
+                        lambda path, remote=remote: transport.download(remote, path),
+                    )
+                )
+            except (TransportError, OSError) as exc:
+                logging.warning("Job Manager: could not download %s", name, exc_info=True)
+                _note_failure(failures, name, exc)
             continue
         # Into a part file, then renamed. Results land in the directory the
         # user is working in, so a transfer cut off half way would otherwise
@@ -271,12 +350,18 @@ def fetch_results(
         # attempt's good copy.
         try:
             _download_atomic(transport, remote_paths.join(job.remote_dir, name), target, local_dir)
-        except (TransportError, OSError):
-            logging.warning("Job Manager: could not download %s", name)
+        except (TransportError, OSError) as exc:
+            logging.warning("Job Manager: could not download %s", name, exc_info=True)
+            _note_failure(failures, name, exc)
             continue
         downloaded.append(target)
-    _fetch_paperwork(transport, job, local_dir, names)
+    _fetch_paperwork(transport, job, local_dir)
     return downloaded
+
+
+def _note_failure(failures: Optional[List[str]], name: str, exc: Exception) -> None:
+    if failures is not None:
+        failures.append(f"{name} ({str(exc).strip()[:200] or 'the transfer failed'})")
 
 
 #: Whose file a local path holds now, for :func:`local_copy_state`.
@@ -319,7 +404,7 @@ def downloads_of_others(job: Job, jobs: Iterable[Job]) -> Dict[str, List[Job]]:
     """The jobs other than ``job`` that downloaded each local path.
 
     A path that is the other job's own input was only counted as downloaded,
-    never written (see :func:`fetch_results`), so it is not one of these.
+    never written (see :func:`fetch_beside_input`), so it is not one of these.
     """
     claims: Dict[str, List[Job]] = {}
     for other in jobs:
@@ -383,9 +468,15 @@ def _ended(job: Job) -> float:
     return job.finished_at or job.submitted_at
 
 
-def _fetch_paperwork(
-    transport: Transport, job: Job, local_dir: str, already: Sequence[str]
-) -> None:
+def _paperwork(job: Job) -> tuple:
+    """The job record and the exit-code file, as the host names them."""
+    from .job_metadata import metadata_name_for
+    from .runner import sentinel_for
+
+    return (metadata_name_for(job), sentinel_for(job))
+
+
+def _fetch_paperwork(transport: Transport, job: Job, local_dir: str) -> None:
     """Bring the job record and the sentinel along with every download.
 
     Whatever the fetch patterns say: they are what lets a results folder be
@@ -393,17 +484,14 @@ def _fetch_paperwork(
     Neither is a result, so neither is counted as one; a host that has no
     record (a job from before records existed) is not an error.
     """
-    from .job_metadata import metadata_name_for
-    from .runner import sentinel_for
+    from .job_metadata import local_name_for
 
-    for name in (metadata_name_for(job), sentinel_for(job)):
-        if not name or name in already:
-            continue
+    for name in _paperwork(job):
         try:
             _download_atomic(
                 transport,
                 remote_paths.join(job.remote_dir, name),
-                os.path.join(local_dir, name),
+                os.path.join(local_dir, local_name_for(job, name)),
                 local_dir,
             )
         except (TransportError, OSError):

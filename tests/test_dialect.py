@@ -16,6 +16,8 @@ import uuid
 from job_manager import dialect
 from job_manager.models import SCHEDULER_SHELL, SCHEDULER_SLURM, SCHEDULER_WINDOWS, HostProfile
 
+from .bash_support import BASH
+
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 
 
@@ -45,6 +47,22 @@ class TestPosixQuoting(unittest.TestCase):
 
     def test_a_bare_tilde_is_left_alone(self):
         self.assertEqual(self.speak.quote("~"), "~")
+
+
+@unittest.skipIf(BASH is None or os.name == "nt", "needs a POSIX shell and symbolic links")
+class TestListingATreeWithLinks(unittest.TestCase):
+    def test_a_linked_file_is_listed(self):
+        root = tempfile.mkdtemp(prefix="tree_")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        with open(os.path.join(root, "mol.out"), "w", encoding="utf-8") as handle:
+            handle.write("x")
+        os.mkdir(os.path.join(root, "sub"))
+        os.symlink("mol.out", os.path.join(root, "linked.out"))
+        os.symlink("sub", os.path.join(root, "linked_dir"))
+        os.symlink("missing", os.path.join(root, "broken"))
+        command = dialect.POSIX.list_tree(root, 3)
+        result = subprocess.run([BASH, "-c", command], capture_output=True, text=True)
+        self.assertEqual(sorted(result.stdout.split()), ["linked.out", "mol.out"])
 
 
 class TestPowerShellQuoting(unittest.TestCase):

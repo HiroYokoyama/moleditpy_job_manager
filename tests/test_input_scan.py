@@ -76,6 +76,10 @@ class TestOrca(unittest.TestCase):
         found = scan_text("! HF\n%PAL NPROCS 4 END\n%MaxCore 1000\n")
         self.assertEqual(found.memory_mb, 4000)
 
+    def test_a_commented_pal_block_is_not_read(self):
+        text = "! B3LYP PAL4\n# %pal nprocs 32 end\n%maxcore 1000\n* xyz 0 1\n*\n"
+        self.assertEqual(scan_text(text).cores, 4)
+
     def test_an_equals_sign_is_accepted(self):
         found = scan_text("! HF\n%pal nprocs = 8 end\n%maxcore=2000\n")
         self.assertEqual(found.cores, 8)
@@ -135,6 +139,11 @@ class TestTheOtherPrograms(unittest.TestCase):
     def test_nwchem(self):
         found = scan_text("start h2o\nmemory total 4000 mb\ngeometry\nend\ntask scf\n")
         self.assertEqual((found.program, found.memory_mb), ("NWChem", 4000))
+        # For each process, also with "total".
+        self.assertEqual(found.total_memory_mb(8), 32000)
+
+    def test_the_other_programs_state_the_whole_jobs_memory(self):
+        self.assertEqual(scan_text(GAUSSIAN).total_memory_mb(8), 16 * 1024)
 
     def test_qchem(self):
         found = scan_text("$rem\n  MEM_TOTAL 8000\n  METHOD b3lyp\n$end\n")

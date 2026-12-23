@@ -44,6 +44,20 @@ class TestOutputFileHelpers(unittest.TestCase):
 
 
 class TestOutputFileSelectorDialog(unittest.TestCase):
+    def test_the_jobs_own_version_of_an_input_is_opened(self):
+        source = os.path.join(self.temp_dir, "geom.xyz")
+        result = os.path.join(self.temp_dir, "geom.result.xyz")
+        for path in (source, result):
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("x\n")
+        self.job.input_files = [source]
+        dialog = OutputFileSelectorDialog(self.service, self.job)
+        self.addCleanup(dialog.deleteLater)
+        self.job.downloaded_files = []
+        self.assertEqual(dialog._already_here(["geom.xyz"]), os.path.normpath(source))
+        self.job.downloaded_files = [result]
+        self.assertEqual(dialog._already_here(["geom.xyz"]), os.path.normpath(result))
+
     def test_cached_subdirectory_does_not_replace_a_same_named_root_file(self):
         cache = os.path.join(self.temp_dir, "cache")
         path = os.path.join(cache, "nested", "result.out")

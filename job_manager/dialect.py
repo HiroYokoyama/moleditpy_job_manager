@@ -99,11 +99,13 @@ class Dialect:
 
         Run from inside the directory so the names come back relative with no
         printf extension: -printf is GNU find only, and a cluster login node is
-        as likely to be BSD or macOS.
+        as likely to be BSD or macOS. A link to a file is listed like the file,
+        as :meth:`list_dir` does; links to directories are not followed.
         """
         return (
             f"cd {self.quote(path)} 2>/dev/null && "
-            f"find . -maxdepth {int(depth)} -type f 2>/dev/null | sed 's|^\\./||' || true"
+            f"find . -maxdepth {int(depth)} "
+            r"\( -type f -o -type l -exec test -f {} \; \) -print 2>/dev/null | sed 's|^\./||' || true"
         )
 
     def move(self, source: str, destination: str) -> str:

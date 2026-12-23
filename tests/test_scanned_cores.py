@@ -15,6 +15,7 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets", reason="PySide6 is not installed")
 
+from job_manager.input_scan import format_memory  # noqa: E402
 from job_manager.schedulers import get_scheduler  # noqa: E402
 from job_manager.schedulers.base import requested_cores  # noqa: E402
 from job_manager.submit_dialog import SubmitDialog  # noqa: E402
@@ -59,6 +60,15 @@ class TestWithTasksInThePreset(ScannedCores):
         self.assertEqual(requested_cores(preset), 8)
         lines = get_scheduler("pbs").directives("job", preset, "job.log")
         self.assertIn("#PBS -l nodes=1:ppn=8", lines)
+
+    def test_nwchem_memory_is_multiplied_by_the_processes(self):
+        text = "start h2o\nmemory total 4000 mb\ngeometry\nend\ntask scf\n"
+        path = self.input(text, 0, "mol.nw")
+        dialog = self.dialog(make_preset(ntasks=8, cpus_per_task=1))
+        dialog.add_files([path])
+        self.assertEqual(dialog.collect_preset().memory, format_memory(32000))
+        dialog.spin_ntasks.setValue(2)
+        self.assertEqual(dialog.collect_preset().memory, format_memory(8000))
 
     def test_the_cores_are_shared_among_the_tasks(self):
         dialog = self.dialog(make_preset(ntasks=2, cpus_per_task=1))

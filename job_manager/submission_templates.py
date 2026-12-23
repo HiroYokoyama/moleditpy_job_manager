@@ -57,6 +57,9 @@ class SubmissionTemplates:
         host = self.current_host()
         return getattr(host, "name", "") or ""
 
+    def _on_job_server(self) -> bool:
+        return bool(getattr(self.current_host(), "is_job_server", False))
+
     def _reload_templates(self) -> None:
         """Refill the dropdown: this host's templates, every host's, then the built-ins."""
         files = self.selected_files()
@@ -87,7 +90,9 @@ class SubmissionTemplates:
         if saved:
             self.cmb_template.insertSeparator(self.cmb_template.count())
 
-        for template in templates_for(os.path.basename(files[0]) if files else ""):
+        for template in templates_for(
+            os.path.basename(files[0]) if files else "", job_server=self._on_job_server()
+        ):
             self.cmb_template.addItem(template.label, template)
             if template.note:
                 self.cmb_template.setItemData(
@@ -279,7 +284,7 @@ class SubmissionTemplates:
                 )
             )
             return
-        template = suggest(filename)
+        template = suggest(filename, job_server=self._on_job_server())
         if template is not None and template.command:
             self.txt_command.setText(template.command)
             self._auto_command = template.command.strip()
