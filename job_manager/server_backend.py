@@ -731,7 +731,6 @@ class JobServerBackend:
         return result
 
     def poll(self, jobs):
-        from .job_server_client.client import ClientError
         from .models import STATE_LOST
 
         pending = {job.remote_job_id for job in jobs}
@@ -752,8 +751,11 @@ class JobServerBackend:
             if remote is None:
                 try:
                     remote = self.client.request("GET", "/jobs/" + job.remote_job_id)
-                except ClientError as exc:
-                    if exc.status != 404 or (exc.body or {}).get("code") != "job_missing":
+                except RuntimeError as exc:
+                    # A ClientError, told by its fields: importing the class
+                    # needs the optional cryptography package.
+                    code = (getattr(exc, "body", None) or {}).get("code")
+                    if getattr(exc, "status", None) != 404 or code != "job_missing":
                         raise
                     # One job this account cannot see must not stop the others.
                     job.last_error = (

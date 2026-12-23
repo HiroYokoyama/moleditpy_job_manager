@@ -65,8 +65,10 @@ class TestOptionalServerClient(unittest.TestCase):
             backend = object.__new__(JobServerBackend)
             backend.files = lambda _: [{"path": name} for name in ("input.xyz", "result.out")]
 
+            on_server = {"input.xyz": "original input", "result.out": "downloaded"}
+
             def fetch(_, relative, target):
-                Path(target).write_text("downloaded", encoding="utf-8")
+                Path(target).write_text(on_server[relative], encoding="utf-8")
 
             backend.fetch_file = Mock(side_effect=fetch)
             # The input is never overwritten, but it is listed as present:
@@ -77,6 +79,14 @@ class TestOptionalServerClient(unittest.TestCase):
             )
             self.assertEqual(original.read_text(encoding="utf-8"), "original input")
             self.assertEqual(backend.fetch(job, directory, ["input.xyz"]), [str(original)])
+            self.assertEqual(original.read_text(encoding="utf-8"), "original input")
+
+            # Changed by the job, it is a result: saved, and still not over the input.
+            on_server["input.xyz"] = "optimised"
+            copy = root.resolve() / "input.result.xyz"
+            [saved] = backend.fetch(job, directory, ["input.xyz"])
+            self.assertEqual(Path(saved).resolve(), copy)
+            self.assertEqual(copy.read_text(encoding="utf-8"), "optimised")
             self.assertEqual(original.read_text(encoding="utf-8"), "original input")
 
     def test_server_fetch_patterns_respect_subdirectories(self):

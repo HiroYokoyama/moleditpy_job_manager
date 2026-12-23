@@ -86,7 +86,12 @@ def test_the_same_server_job_gets_the_same_local_id_everywhere():
 
 
 def test_one_job_the_account_cannot_see_does_not_stop_the_others():
-    from job_manager.job_server_client.client import ClientError
+    class ClientError(RuntimeError):
+        """The client's own error; its module needs the optional cryptography."""
+
+        def __init__(self, status, body):
+            super().__init__(body["message"])
+            self.status, self.body = status, body
 
     backend = _backend([_record("a", "RUNNING", exit_code=None)])
     listed = backend.client.request
