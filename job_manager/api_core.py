@@ -140,6 +140,8 @@ def preset_payload(preset: SubmitPreset) -> Dict[str, Any]:
 def job_payload(job: Job, store: Any = None) -> Dict[str, Any]:
     """A job record plus the things a client would otherwise have to derive."""
     data = job.to_dict()
+    # How this window tells whose file is on disk; nothing a client can use.
+    data.pop("download_stamps", None)
     data["active"] = bool(job.is_active)
     data["terminal"] = bool(job.is_terminal)
     data["elapsed_seconds"] = round(job.elapsed(), 3)

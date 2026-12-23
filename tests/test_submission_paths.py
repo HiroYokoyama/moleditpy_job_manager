@@ -237,6 +237,19 @@ class SubmissionCase(unittest.TestCase):
         self.submit(job, self.preset(self.command("bare")))
         self.assertEqual(self.run_to_completion(job), STATE_DONE)
 
+    def test_a_root_with_a_space_in_it(self):
+        # A Windows user name with a space, and the default root under it: the
+        # helper, the queue entry and the wrapper are each started with their
+        # own path as an argument, and it was cut off at the space.
+        root = self.host.remote_root
+        self.host.remote_root = root + "/First Last"
+        try:
+            job = self.job("spaced")
+            self.submit(job, self.preset(self.command("spaced")))
+            self.assertEqual(self.run_to_completion(job), STATE_DONE)
+        finally:
+            self.host.remote_root = root
+
     def test_a_directory_the_user_prepared_is_used_as_it_is(self):
         staged = os.path.join(self.root, "staged")
         os.makedirs(staged, exist_ok=True)

@@ -10,6 +10,7 @@ The bash suite proves those for bash. Nothing about that carries over, so they
 are proved again here by running it.
 """
 
+import base64
 import os
 import shutil
 import subprocess
@@ -37,6 +38,8 @@ from job_manager.remote_runner_ps import (
     RUNNER_SCRIPT_NAME,
     build_job_script,
     build_runner_script,
+    ensure_runner_command,
+    force_command,
     is_paused_command,
     pause_command,
     prepare_command,
@@ -235,6 +238,46 @@ class TestItRunsWhatIsQueued(RunnerHarness):
         self.assertFalse(raw.startswith(b"\xff\xfe"), "the log is UTF-16")
         self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), "the log has a UTF-8 BOM")
         self.assertIn(b"hello from the job", raw)
+
+    def test_a_queue_under_the_home_directory_written_with_a_tilde(self):
+        # The default root on a remote Windows host. The helper, the queue
+        # entry and the wrapper are each started as a new PowerShell, whose
+        # -File takes "~" literally. The folder has a space as well.
+        def powershell(command):
+            encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
+            result = subprocess.run(
+                [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                capture_output=True,
+                text=True,
+                timeout=REAL_PROCESS_TIMEOUT,
+            )
+            return result.stdout.strip()
+
+        base = tempfile.mkdtemp(prefix="moleditpy test ", dir=powershell("(Resolve-Path ~).Path"))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        tilde = "~/" + os.path.basename(base)
+        shutil.copytree(self.dir, os.path.join(base, "runner"))
+        self.dir = os.path.join(base, "runner")
+        script = build_runner_script(f"{tilde}/runner", poll_seconds=POLL)
+        self._write(os.path.join(self.dir, RUNNER_SCRIPT_NAME), script)
+        os.makedirs(os.path.join(base, "job"))
+        self._write(os.path.join(base, "job", "wrapper.ps1"), "Write-Output 'ran'\r\nexit 3\r\n")
+        entry = entry_name(1, "aaa", ENTRY_SUFFIX)
+        self._write(
+            os.path.join(self.dir, "queue", entry),
+            build_job_script(
+                f"{tilde}/job", "wrapper.ps1", "job.log", entry=entry, directory=f"{tilde}/runner"
+            ),
+        )
+
+        started = powershell(ensure_runner_command(f"{tilde}/runner", RUNNER_SCRIPT_NAME))
+
+        self.assertEqual(started, "started")
+        self.wait_for(lambda: self.status(entry) == "3", what="the job's exit code")
+        with open(os.path.join(base, "job", "job.log"), "rb") as handle:
+            self.assertIn(b"ran", handle.read())
+        lock = os.path.join(self.dir, "lock")
+        self.wait_for(lambda: not os.path.isdir(lock), what="the runner to exit")
 
     def test_jobs_run_in_queue_order(self):
         for name in ("aaa", "bbb", "ccc"):
@@ -645,6 +688,42 @@ class TestTheProbeAgreesWithBash(unittest.TestCase):
             remote_runner.parse_probe(from_bash)[:1],
             remote_runner.parse_probe(from_ps)[:1],
         )
+
+
+class TestPathsGivenToANewPowerShell(unittest.TestCase):
+    """What Start-Process is handed, checked without a PowerShell.
+
+    It joins -ArgumentList with spaces and quotes nothing, and the -File of the
+    new process does not know "~": a job folder with a space, and the default
+    root of a remote host, each left the job PENDING for ever.
+    """
+
+    def commands(self, root):
+        from job_manager.schedulers import get_scheduler
+
+        entry = entry_name(1, "aaa", ENTRY_SUFFIX)
+        return {
+            "job": build_job_script(
+                f"{root}/job", "wrapper.ps1", "job.log", entry=entry, directory=f"{root}/runner"
+            ),
+            "runner": build_runner_script(f"{root}/runner"),
+            "ensure": ensure_runner_command(f"{root}/runner", RUNNER_SCRIPT_NAME),
+            "force": force_command(f"{root}/runner", entry),
+            "no helper": get_scheduler("windows")._launch_command("wrapper.ps1", "job.log"),
+        }
+
+    def test_the_script_path_is_in_double_quotes(self):
+        for name, command in self.commands("C:/Users/First Last").items():
+            with self.subTest(command=name):
+                self.assertEqual(command.count("Start-Process -FilePath"), 1)
+                self.assertRegex(command, r"""'-File',\('"' \+ \(Join-Path \$\w+ .+\) \+ '"'\) -""")
+
+    def test_no_path_is_handed_over_as_it_was_typed(self):
+        for name, command in self.commands("~").items():
+            with self.subTest(command=name):
+                start = command.split("Start-Process -FilePath")[1].split("-WindowStyle")[0]
+                self.assertNotIn("~", start)
+                self.assertRegex(command, r"\$\w+ = \(Get-Location\)\.(ProviderPath|Path)")
 
 
 class TestTheWindowsPathJoiner(unittest.TestCase):

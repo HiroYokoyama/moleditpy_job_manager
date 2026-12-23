@@ -6,6 +6,30 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.5 — 2026-12-23
+
+- **Wrong results** (up to 3.24.4): **Job Files** of an older job opened the
+  output of a newer one. Results go beside the input by default, so running the
+  same file name again replaces `mol.out`, and the older job still showed it as
+  "Local". It now offers its own file from the host, and opening that file
+  leaves the newer result where it is. A download that was changed afterwards
+  is marked "Local (changed since download)" when the host no longer has it.
+  Redo: any comparison made by opening an older job after the same file name
+  was run again; check the method line in the output.
+- The input's cores are no longer multiplied by *Tasks*. `%pal nprocs 8` next
+  to a preset with 8 tasks requested 64 cores (`--ntasks=8 --cpus-per-task=8`,
+  `ppn=64`); it now requests 8. The cores are shared among the tasks, also when
+  *Tasks* is changed afterwards and in a batch. A number that the tasks cannot
+  share evenly is rounded up, and the wizard says so.
+- ORCA inputs on a SLURM host request their cores as tasks: `--ntasks=8`
+  instead of `--ntasks=1 --cpus-per-task=8`, which gave ORCA's own `mpirun` one
+  slot ("not enough slots available"). *Tasks* typed by hand are kept.
+- Windows (PowerShell) hosts: jobs start when the path of the job folder
+  contains a space, such as a user name with a space. They stayed PENDING with
+  the helper queue and read LOST without it.
+- Remote Windows hosts: the helper queue starts with the default Remote root
+  `~/moleditpy_jobs`. Jobs stayed PENDING unless the root was an absolute path.
+
 ## 3.24.4 — 2026-12-22
 
 - Clicking another column header in the Job Monitor table now sorts in

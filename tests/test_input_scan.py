@@ -16,7 +16,14 @@ import shutil
 import tempfile
 import unittest
 
-from job_manager.input_scan import MAX_BYTES, Resources, format_memory, scan, scan_text
+from job_manager.input_scan import (
+    MAX_BYTES,
+    Resources,
+    format_memory,
+    scan,
+    scan_text,
+    split_cores,
+)
 
 
 def open_text(path: str) -> str:
@@ -228,6 +235,24 @@ class TestTheResourcesRecord(unittest.TestCase):
 
     def test_cores_alone_count_as_found(self):
         self.assertTrue(Resources(cores=4).found)
+
+
+class TestSplitCores(unittest.TestCase):
+    def test_one_task_gets_every_core(self):
+        self.assertEqual(split_cores(8, 1), (1, 8))
+
+    def test_the_product_is_what_the_input_asked_for(self):
+        self.assertEqual(split_cores(8, 8), (8, 1))
+        self.assertEqual(split_cores(8, 2), (2, 4))
+
+    def test_tasks_that_do_not_divide_the_cores(self):
+        # Rounded up: never fewer cores than the input runs on.
+        self.assertEqual(split_cores(6, 8), (8, 1))
+        self.assertEqual(split_cores(12, 8), (8, 2))
+
+    def test_as_tasks(self):
+        self.assertEqual(split_cores(8, 1, as_tasks=True), (8, 1))
+        self.assertEqual(split_cores(6, 4, as_tasks=True), (6, 1))
 
 
 if __name__ == "__main__":

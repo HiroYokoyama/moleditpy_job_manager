@@ -282,12 +282,13 @@ class WindowsScheduler(Scheduler):
         # Every path is made absolute against the current location first.
         # Start-Process resolves a relative path against PowerShell's location
         # in pwsh 7 but against the process's working directory in Windows
-        # PowerShell 5.1.
+        # PowerShell 5.1. The script's is also put in double quotes: it is an
+        # argument, and -ArgumentList is joined with spaces without quoting.
         return (
             "$d = (Get-Location).Path; "
             "Start-Process -FilePath powershell "
             "-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"
-            f"(Join-Path $d {ps_quote(script_name)}) "
+            f"('\"' + (Join-Path $d {ps_quote(script_name)}) + '\"') "
             f"-RedirectStandardOutput (Join-Path $d {ps_quote(log_file)}) "
             f"-RedirectStandardError (Join-Path $d {ps_quote(err_file)}) "
             "-WorkingDirectory $d -WindowStyle Hidden -Wait"

@@ -37,6 +37,7 @@ from .models import (
     validate_priority,
 )
 from .poller import JobPoller
+from .result_files import file_stamp, local_key
 from .runner import (
     MAX_FETCH_DEPTH,
     cancel_in_runner,
@@ -402,8 +403,17 @@ class JobService(QObject):
         if not job.is_active:
             job.touch(STATE_DOWNLOADING)
         self.job_updated.emit(job.id)
+        #: Taken as soon as the files are written: by the time this is back on
+        #: the GUI thread another job's download may have replaced one.
+        stamps: Dict[str, Optional[list]] = {}
 
         def work() -> List[str]:
+            paths = fetch()
+            for path in paths or []:
+                stamps[local_key(path)] = file_stamp(path)
+            return paths
+
+        def fetch() -> List[str]:
             if host.is_job_server:
                 from .server_backend import backend_for
 
@@ -438,6 +448,14 @@ class JobService(QObject):
                     [p for p in job.downloaded_files or [] if os.path.isfile(p)] + list(paths or [])
                 )
             )
+            kept = {local_key(path) for path in job.downloaded_files}
+            # One that could not be read replaces the stamp of an earlier
+            # download too: that one describes a file that is gone.
+            job.download_stamps = {
+                key: stamp
+                for key, stamp in {**(job.download_stamps or {}), **stamps}.items()
+                if key in kept and stamp is not None
+            }
             job.downloaded = job.downloaded or (bool(job.downloaded_files) and not started_active)
             job.touch(previous_state if job.state == STATE_DOWNLOADING else None)
             self.store.save_jobs()
