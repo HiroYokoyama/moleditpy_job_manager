@@ -10,7 +10,7 @@ pytest.importorskip("PySide6.QtWidgets")
 from PySide6.QtWidgets import QMessageBox  # noqa: E402
 
 from job_manager.hosts_dialog import HostsDialog  # noqa: E402
-from job_manager.models import HostProfile  # noqa: E402
+from job_manager.models import HostProfile, Job  # noqa: E402
 from job_manager.service import JobService  # noqa: E402
 from job_manager.store import JobStore  # noqa: E402
 
@@ -52,6 +52,36 @@ def test_save_refuses_and_leaves_the_stored_profile_alone(dialog):
     stored = store.hosts[host.id]
     assert stored.server_url == GOOD
     assert stored.name == "example"
+
+
+@pytest.mark.parametrize("answer, saved", [("No", False), ("Yes", True)])
+def test_moving_the_root_under_unfinished_jobs_asks_first(tmp_path, answer, saved):
+    store = JobStore(str(tmp_path))
+    host = HostProfile(
+        name="example",
+        backend="local",
+        scheduler="shell",
+        concurrency_mode="runner",
+        remote_root="~/old",
+    )
+    store.add_host(host)
+    store.add_job(Job(name="opt", host_id=host.id, remote_job_id="q1", state="RUNNING"))
+    service = JobService(store)
+    service.pool = service.poller.pool = SyncPool()
+    window = HostsDialog(service)
+    try:
+        button = getattr(QMessageBox.StandardButton, answer)
+        with patch("job_manager.hosts_dialog.QMessageBox.question", return_value=button) as asked:
+            window.txt_name.setText("renamed")
+            assert window._save_current() is not None
+            asked.assert_not_called()
+            window.profile_form.txt_root.setText("~/new")
+            assert (window._save_current() is not None) is saved
+            asked.assert_called_once()
+        assert store.hosts[host.id].remote_root == ("~/new" if saved else "~/old")
+    finally:
+        window.deleteLater()
+        service.shutdown()
 
 
 def test_the_window_can_still_be_closed_with_discard(dialog):

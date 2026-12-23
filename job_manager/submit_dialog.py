@@ -1359,9 +1359,11 @@ class SubmitDialog(QDialog):
         rounded = ""
         memory = self.txt_memory.text().strip()
         if found.memory_mb and self._scan_may_replace_memory(memory):
-            self._scanned_memory = input_scan.format_memory(found.memory_mb)
+            processes = self._base_ntasks() * self.spin_cpus.value()
+            self._scanned_memory = input_scan.format_memory(found.total_memory_mb(processes))
             self.txt_memory.setText(self._scanned_memory)
-            filled.append(f"memory {self._scanned_memory}")
+            each = f" for {processes} processes" if found.per_process and processes > 1 else ""
+            filled.append(f"memory {self._scanned_memory}{each}")
         cpus = self.spin_cpus.value()
         if found.cores > 0 and self._scan_may_replace_cpus(cpus):
             ntasks, cpus = self._split_cores(self.current_host(), found, self._base_ntasks())
@@ -1428,11 +1430,14 @@ class SubmitDialog(QDialog):
     def _rescan_cores(self) -> None:
         """Share the input's cores out again after Tasks or the host changed.
 
-        Only cores the scan wrote: a resubmitted job keeps the numbers it ran
-        with until a file is added.
+        Only numbers the scan wrote: a resubmitted job keeps the ones it ran
+        with until a file is added. Memory is among them, because NWChem's is
+        for each process.
         """
         files = self.selected_files()
-        if files and self._scanned_cpus and self.spin_cpus.value() == self._scanned_cpus:
+        cores = self._scanned_cpus and self.spin_cpus.value() == self._scanned_cpus
+        memory = self._scanned_memory and self.txt_memory.text().strip() == self._scanned_memory
+        if files and (cores or memory):
             self._apply_scanned_resources(files[0])
 
     def _scan_may_replace_memory(self, memory: str) -> bool:
@@ -1820,6 +1825,15 @@ class SubmitDialog(QDialog):
         if overrun:
             self._submit_notice(overrun)
             return
+        warning = (
+            ""
+            if host.is_job_server
+            else get_scheduler(host.scheduler).request_warning(preset, host.submit_options)
+        )
+        if warning:
+            answer = QMessageBox.question(self, "Submit", f"{warning}\n\nSubmit anyway?")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         remote_dir = self.remote_dir()
         if self.box_remote.isChecked() and not remote_dir:
             QMessageBox.warning(
@@ -2049,10 +2063,6 @@ class SubmitDialog(QDialog):
                     raise ValueError(
                         f"{os.path.basename(path)}: CPU request is outside the supported range"
                     )
-                if self._scan_may_replace_memory(preset.memory):
-                    individual.memory = (
-                        input_scan.format_memory(found.memory_mb) or self._preset_memory
-                    )
                 if self._scan_may_replace_cpus(preset.cpus_per_task):
                     base = preset.ntasks if self._ntasks_by_hand else self._preset_ntasks
                     split = (base, max(1, self._preset_cpus))
@@ -2062,6 +2072,9 @@ class SubmitDialog(QDialog):
                         if rounded:
                             rounded_up.append(f"{os.path.basename(path)}: {rounded.strip()}")
                     individual.ntasks, individual.cpus_per_task = split
+                if self._scan_may_replace_memory(preset.memory):
+                    total = found.total_memory_mb(individual.ntasks * individual.cpus_per_task)
+                    individual.memory = input_scan.format_memory(total) or self._preset_memory
             overrun = self._resource_overrun(host, individual)
             if host.is_job_server:
                 overrun = self._server_resource_overrun(server_resources, individual)

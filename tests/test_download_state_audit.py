@@ -23,6 +23,20 @@ class TestAudit(ServiceTestCase):
         with open(old, encoding="utf-8") as handle:
             assert handle.read() == "old calculation"
 
+    def test_a_failed_file_is_reported_and_the_job_is_not_downloaded(self):
+        job = self.submit()
+        job.touch(STATE_DONE)
+        self.transport.when("ls -p -1", stdout="mol.out\nmol.gbw\n")
+        self.transport.fail_downloads = ("mol.gbw",)
+        errors = []
+        self.service.error.connect(errors.append)
+        self.service.download(job, globs=["*.out", "*.gbw"])
+        assert not job.downloaded
+        assert len(errors) == 1 and "mol.gbw" in errors[0]
+        self.transport.fail_downloads = ()
+        self.service.download(job, globs=["*.out", "*.gbw"])
+        assert job.downloaded
+
     def test_download_does_not_hide_running_job_or_undo_completion(self):
         job = self.submit()
         job.touch(STATE_RUNNING)

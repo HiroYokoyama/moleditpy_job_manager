@@ -11,6 +11,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from job_manager import remote_runner
 from job_manager.models import (
@@ -26,6 +27,8 @@ from job_manager.models import (
     Job,
 )
 from job_manager.runner import cancel_in_runner, poll_runner, submit_to_runner
+
+from job_manager.transport.base import TransportError
 
 from .fakes import FakeTransport, make_preset
 
@@ -137,6 +140,15 @@ class TestWhichHostsUseIt(unittest.TestCase):
 
         self.assertEqual(restored.concurrency_mode, MODE_LANES)
         self.assertEqual(restored.runner_cores, 0)
+
+
+class TestTheHelperCannotBeStarted(RunnerModeTestCase):
+    def test_a_queued_job_is_not_reported_as_failed(self):
+        with patch("job_manager.runner._start_runner", side_effect=TransportError("lost")):
+            job = self.submit()
+        self.assertEqual(job.state, STATE_SUBMITTED)
+        self.assertTrue(job.remote_job_id)
+        self.assertIn("do not submit it again", job.last_error)
 
 
 class TestSubmitting(RunnerModeTestCase):

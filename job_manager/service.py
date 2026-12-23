@@ -44,6 +44,7 @@ from .runner import (
     cancel_job,
     download_host_paths,
     fetch_results,
+    has_ended,
     force_in_runner,
     list_host_path,
     list_remote_files,
@@ -406,6 +407,7 @@ class JobService(QObject):
         #: Taken as soon as the files are written: by the time this is back on
         #: the GUI thread another job's download may have replaced one.
         stamps: Dict[str, Optional[list]] = {}
+        failures: List[str] = []
 
         def work() -> List[str]:
             paths = fetch()
@@ -433,7 +435,9 @@ class JobService(QObject):
                     if names
                     else (list(EVERY_OUTPUT) if job.download_all else None)
                 )
-                return fetch_results(transport, job, local_dir, globs=patterns)
+                return fetch_results(
+                    transport, job, local_dir, globs=patterns, failures=failures
+                )
             finally:
                 transport.close()
 
@@ -456,12 +460,20 @@ class JobService(QObject):
                 for key, stamp in {**(job.download_stamps or {}), **stamps}.items()
                 if key in kept and stamp is not None
             }
-            job.downloaded = job.downloaded or (bool(job.downloaded_files) and not started_active)
+            job.downloaded = job.downloaded or (
+                bool(job.downloaded_files) and not started_active and not failures
+            )
             job.touch(previous_state if job.state == STATE_DOWNLOADING else None)
             self.store.save_jobs()
             self.job_updated.emit(job.id)
             self.poller.start()
             self.message.emit(f"Downloaded {len(paths or [])} file(s) for {job.name}")
+            if failures:
+                shown = "\n".join(failures[:10] + (["..."] if len(failures) > 10 else []))
+                self.error.emit(
+                    f"{len(failures)} file(s) of {job.name} could not be downloaded:\n{shown}\n"
+                    "Download the job again to fetch them."
+                )
             self.record_event(
                 job,
                 "downloaded",
@@ -565,6 +577,10 @@ class JobService(QObject):
             transport = self.transport_for(host)
             try:
                 if host.uses_remote_runner:
+                    # Before anything is released: what waits for a job that
+                    # failed by itself must not start.
+                    if has_ended(transport, job):
+                        return _ALREADY_FINISHED
                     # Released before the cancel: a helper pass landing between
                     # the two saw a predecessor that ended without exit code 0
                     # and set the dependents aside for good.
@@ -589,6 +605,12 @@ class JobService(QObject):
                     dependent.chain_any = True
                     dependent.touch()
             if host.is_job_server:
+                # One that ended by itself is left to the poll, like above:
+                # taken from this answer it was never downloaded.
+                if _result["state"] in (STATE_DONE, STATE_FAILED):
+                    self.message.emit(f"{job.name} had already finished; nothing was cancelled")
+                    self.poller.prime(host.id)
+                    return
                 job.touch(_result["state"])
                 self.store.save_jobs()
                 self.job_updated.emit(job.id)

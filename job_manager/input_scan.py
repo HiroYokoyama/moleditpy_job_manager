@@ -40,6 +40,12 @@ class Resources(NamedTuple):
     cores: int = 0
     #: Which format was recognised, for the line shown to the user.
     program: str = ""
+    #: ``memory_mb`` is for each process rather than for the whole job.
+    per_process: bool = False
+
+    def total_memory_mb(self, processes: int) -> int:
+        """Memory for the whole job when it runs as ``processes`` processes."""
+        return self.memory_mb * (max(1, int(processes or 1)) if self.per_process else 1)
 
     @property
     def found(self) -> bool:
@@ -95,7 +101,8 @@ def _unit_to_mb(value: float, unit: str) -> int:
 #: ORCA takes a value after a space or an ``=``; both are written in practice.
 _ORCA_MAXCORE = re.compile(r"^\s*%\s*maxcore(?:\s*=\s*|\s+)(\d+)", re.IGNORECASE | re.MULTILINE)
 _ORCA_NPROCS = re.compile(
-    r"%\s*pal\b(?:(?!\bend\b).)*?\bnprocs(?:\s*=\s*|\s+)(\d+)", re.IGNORECASE | re.DOTALL
+    r"^[^#\n]*%\s*pal\b(?:(?!\bend\b).)*?\bnprocs(?:\s*=\s*|\s+)(\d+)",
+    re.IGNORECASE | re.DOTALL | re.MULTILINE,
 )
 _ORCA_PAL_BANG = re.compile(r"^\s*!.*?\bpal(\d+)\b", re.IGNORECASE | re.MULTILINE)
 
@@ -178,7 +185,10 @@ def _nwchem(text: str) -> Resources:
     memory = _NWCHEM_MEM.search(text)
     if not memory or not _NWCHEM_MARK.search(text):
         return Resources()
-    return Resources(_unit_to_mb(float(memory.group(1)), memory.group(2)), 0, "NWChem")
+    # Per process, also when it says "total": that is stack, heap and global
+    # memory together, "PER PROCESSOR CORE" in the NWChem manual.
+    size = _unit_to_mb(float(memory.group(1)), memory.group(2))
+    return Resources(size, 0, "NWChem", per_process=True)
 
 
 _QCHEM_MEM = re.compile(r"^\s*mem_total\s+(\d+)", re.IGNORECASE | re.MULTILINE)

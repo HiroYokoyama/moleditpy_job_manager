@@ -731,6 +731,9 @@ class JobServerBackend:
         return result
 
     def poll(self, jobs):
+        from .job_server_client.client import ClientError
+        from .models import STATE_LOST
+
         pending = {job.remote_job_id for job in jobs}
         records = {}
         offset = 0
@@ -745,9 +748,20 @@ class JobServerBackend:
             offset += len(page)
         result = {}
         for job in jobs:
-            remote = records.get(job.remote_job_id) or self.client.request(
-                "GET", "/jobs/" + job.remote_job_id
-            )
+            remote = records.get(job.remote_job_id)
+            if remote is None:
+                try:
+                    remote = self.client.request("GET", "/jobs/" + job.remote_job_id)
+                except ClientError as exc:
+                    if exc.status != 404 or (exc.body or {}).get("code") != "job_missing":
+                        raise
+                    # One job this account cannot see must not stop the others.
+                    job.last_error = (
+                        "The Job Server no longer shows this job to this account: it was "
+                        "handed to another user or removed, or the sign-in has changed."
+                    )
+                    result[job.id] = STATE_LOST
+                    continue
             job.rc = remote["exit_code"]
             job.last_error = remote.get("reason", "")
             spec = remote.get("spec") or {}
@@ -927,8 +941,8 @@ class JobServerBackend:
         return self.client.download(job.remote_job_id, relative, target)
 
     def fetch(self, job, directory, patterns):
-        from .job_metadata import is_metadata_name
-        from .result_files import matches_pattern
+        from .job_metadata import is_metadata_name, local_name_for
+        from .result_files import fetch_beside_input, matches_pattern
 
         directory = Path(directory)
         patterns = [pattern.strip() for pattern in patterns or [] if pattern.strip()]
@@ -940,7 +954,7 @@ class JobServerBackend:
                 # The records travel with every download, whatever the
                 # patterns say, and are never counted as results.
                 try:
-                    self.fetch_file(job, relative, directory / relative)
+                    self.fetch_file(job, relative, directory / local_name_for(job, relative))
                 except Exception:  # noqa: BLE001 - an older server may refuse it
                     pass
                 continue
@@ -949,8 +963,14 @@ class JobServerBackend:
                 if not target.resolve().is_relative_to(directory.resolve()):
                     raise ValueError("Result escapes download directory")
                 if os.path.normcase(os.path.realpath(target)) in protected:
-                    # Already here; counted so the download is not "empty".
-                    fetched.append(str(target))
+                    fetched.append(
+                        fetch_beside_input(
+                            job,
+                            str(target),
+                            protected,
+                            lambda path, name=relative: self.fetch_file(job, name, path),
+                        )
+                    )
                     continue
                 self.fetch_file(job, relative, target)
                 fetched.append(str(target))

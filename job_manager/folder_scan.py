@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from typing import Dict, List, Optional, Sequence
 
@@ -151,35 +152,60 @@ def _recorded_jobs(
     """
     from .job_metadata import (
         METADATA_PREFIX,
+        METADATA_NAME,
         SERVER_FORMAT,
         SERVER_METADATA_NAME,
+        SERVER_METADATA_PREFIX,
         job_from_records,
+        local_name_for,
         read_file,
     )
 
     client_names = sorted(
         name for name in names if name.startswith(METADATA_PREFIX) and name.endswith(".json")
     )
-    server = (
-        read_file(os.path.join(directory, SERVER_METADATA_NAME), SERVER_FORMAT)
-        if SERVER_METADATA_NAME in names
-        else None
-    )
-    records = [read_file(os.path.join(directory, name)) for name in client_names]
-    records = [record for record in records if record is not None]
-    if not records and server is None:
+    servers = {}
+    for name in sorted(names):
+        if name.startswith(SERVER_METADATA_PREFIX) and name.endswith(".json"):
+            found = read_file(os.path.join(directory, name), SERVER_FORMAT)
+            if found is not None:
+                servers[name] = found
+    records: Dict[str, tuple] = {}
+    for name in client_names:
+        record = read_file(os.path.join(directory, name))
+        if record is None:
+            continue
+        # A folder downloaded into by an older version has the same job's
+        # record under the shared name too; the longer history is the later.
+        own = str((record.get("job") or {}).get("id") or name)
+        if own not in records or len(record.get("history") or []) >= len(
+            records[own][1].get("history") or []
+        ):
+            records[own] = (name, record)
+    if not records and not servers:
         return []
+    pairs = []
+    for name, record in records.values():
+        own = Job(id=str((record.get("job") or {}).get("id") or ""))
+        server = servers.pop(local_name_for(own, SERVER_METADATA_NAME), None)
+        if server is None and len(records) == 1:
+            server = servers.pop(SERVER_METADATA_NAME, None)
+        pairs.append((name, record, server))
+    # What is left came from the server's web page and has no record of ours.
+    if not records or any(name != SERVER_METADATA_NAME for name in servers):
+        pairs += [("", None, server) for server in servers.values()]
     results = sorted(name for name in names if _is_result(name) and not name.startswith("."))
     jobs: List[Job] = []
-    for record in records or [None]:
-        job = job_from_records(record, server if len(records) <= 1 else None, hosts)
+    for name, record, server in pairs:
+        job = job_from_records(record, server, hosts)
         if job is None:
             continue
-        mine = _files_of(job, results) if len(records) > 1 else results
+        mine = _files_of(job, results) if len(pairs) > 1 else results
         job.local_dir = directory
         job.downloaded_files = [os.path.join(directory, name) for name in mine]
         job.downloaded = bool(job.downloaded_files)
-        _settle_state(job, directory, names, record, server)
+        shared = len(pairs) == 1 or name == METADATA_NAME
+        _settle_state(job, directory, names, record, server, shared)
         jobs.append(job)
     return jobs
 
@@ -192,13 +218,31 @@ def _files_of(job: Job, results: Sequence[str]) -> List[str]:
         for path in [*(job.input_files or []), job.remote_input]
         if path
     }
-    return [name for name in results if os.path.splitext(name)[0] in stems]
+    # mol.result.xyz is a result that has the name of the input mol.xyz.
+    return [
+        name
+        for name in results
+        if re.sub(r"\.result\d*$", "", os.path.splitext(name)[0]) in stems
+    ]
 
 
-def _settle_state(job: Job, directory: str, names: Sequence[str], record, server) -> None:
-    """The job's outcome: its own sentinel first, then what the records saw."""
-    sentinel = job.sentinel_name or SENTINEL_NAME
-    rc = _read_sentinel(directory, [name for name in names if name == sentinel])
+def _settle_state(
+    job: Job, directory: str, names: Sequence[str], record, server, shared: bool = True
+) -> None:
+    """The job's outcome: its own sentinel first, then what the records saw.
+
+    ``shared`` says the exit-code file without a job id in its name is this
+    job's: the folder holds no other job, or its record has no id either.
+    """
+    from .job_metadata import local_name_for
+
+    candidates = [job.sentinel_name, local_name_for(job, job.sentinel_name or SENTINEL_NAME)]
+    if shared:
+        candidates.append(SENTINEL_NAME)
+    rc = None
+    for sentinel in candidates:
+        if rc is None and sentinel in names:
+            rc = _read_sentinel(directory, [sentinel])
     if rc is None:
         from .job_metadata import _number
 

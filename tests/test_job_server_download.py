@@ -84,6 +84,19 @@ def test_a_fetched_file_is_verified_against_its_own_header(tmp_path):
     assert not (tmp_path / "out" / "result.out.partial").exists()
 
 
+def test_a_result_named_like_the_input_is_saved_beside_it(tmp_path):
+    backend, _seen = backend_for(b"optimised")
+    source = tmp_path / "result.out"
+    source.write_bytes(b"start")
+    this = job()
+    this.input_files = [str(source)]
+    [saved] = backend.fetch(this, tmp_path, ["*.out"])
+    assert os.path.basename(saved) == "result.result.out"
+    assert source.read_bytes() == b"start"
+    source.write_bytes(b"optimised")
+    assert backend.fetch(this, tmp_path, ["*.out"]) == [str(source)]
+
+
 def test_a_body_that_does_not_match_its_header_is_discarded(tmp_path):
     backend, _ = backend_for(b"result data", digest="0" * 64)
     with pytest.raises(ValueError, match="checksum differs"):

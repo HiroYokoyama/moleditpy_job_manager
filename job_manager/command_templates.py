@@ -18,7 +18,7 @@ substitutes: ``{input}``, ``{stem}``, ``{1}`` ``{2}`` ..., ``{all}``, ``{name}``
 from __future__ import annotations
 
 import posixpath
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Optional, Tuple
 
 
@@ -142,16 +142,28 @@ def extension_of(filename: str) -> str:
     return posixpath.splitext(filename or "")[1].lower()
 
 
-def templates_for(filename: str = "") -> List[CommandTemplate]:
+def for_job_server(template: CommandTemplate) -> CommandTemplate:
+    """The template for a host that has CPUs and no tasks.
+
+    A Job Server takes one task only, so ``mpirun -np {ntasks}`` ran one
+    process on however many CPUs were reserved.
+    """
+    return replace(
+        template,
+        command=template.command.replace("{ntasks}", "{cpus}"),
+        note=template.note.replace("{ntasks}", "{cpus}"),
+    )
+
+
+def templates_for(filename: str = "", job_server: bool = False) -> List[CommandTemplate]:
     """Every template, with the ones matching ``filename`` first."""
     extension = extension_of(filename)
-    if not extension:
-        return list(TEMPLATES)
-    matching = [t for t in TEMPLATES if extension in t.extensions]
-    return matching + [t for t in TEMPLATES if t not in matching]
+    matching = [t for t in TEMPLATES if extension and extension in t.extensions]
+    ordered = matching + [t for t in TEMPLATES if t not in matching]
+    return [for_job_server(t) for t in ordered] if job_server else ordered
 
 
-def suggest(filename: str) -> Optional[CommandTemplate]:
+def suggest(filename: str, job_server: bool = False) -> Optional[CommandTemplate]:
     """The single most likely template for a file, or None when ambiguous.
 
     ``.inp`` is written by ORCA, CP2K *and* GAMESS, so it is deliberately not
@@ -162,7 +174,7 @@ def suggest(filename: str) -> Optional[CommandTemplate]:
         return None
     matching = [t for t in TEMPLATES if extension in t.extensions]
     if len(matching) == 1:
-        return matching[0]
+        return for_job_server(matching[0]) if job_server else matching[0]
     if extension in (".gjf", ".com"):
         # By name, not by index: TEMPLATES is ordered for the dropdown, so a
         # template inserted above this one would quietly change which program
@@ -171,4 +183,11 @@ def suggest(filename: str) -> Optional[CommandTemplate]:
     return None
 
 
-__all__ = ["CommandTemplate", "TEMPLATES", "extension_of", "suggest", "templates_for"]
+__all__ = [
+    "CommandTemplate",
+    "TEMPLATES",
+    "extension_of",
+    "for_job_server",
+    "suggest",
+    "templates_for",
+]

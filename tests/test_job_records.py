@@ -214,6 +214,34 @@ class TestBroughtAlongWithEveryDownload(TempCase):
         # ...and neither is counted as a result.
         self.assertEqual([os.path.basename(p) for p in downloaded], ["mol.out"])
 
+    def test_two_jobs_in_one_folder_keep_their_own_outcome(self):
+        # Results go beside the input by default, so folders are shared.
+        for ident, stem, rc in (("a1", "mol1", "1"), ("b2", "mol2", "0")):
+            job = make_job(
+                id=ident,
+                name=stem,
+                remote_dir=f"/remote/{stem}",
+                input_files=[f"/opt/work/{stem}.inp"],
+                fetch_globs=[],
+                download_all=True,
+            )
+            record = json.dumps(build_record(job))
+            listing = f"{stem}.out\n{METADATA_NAME}\n{SENTINEL_NAME}\n"
+            transport = FakeTransport(make_host()).when("find ", stdout=listing)
+            transport.when("ls -p -1", stdout=listing)
+            contents = {METADATA_NAME: record, SENTINEL_NAME: rc + "\n"}
+
+            def download(remote, local, contents=contents):
+                write(local, contents.get(remote.rsplit("/", 1)[-1], "out\n"))
+
+            transport.download = download
+            downloaded = runner.fetch_results(transport, job, self.root)
+            self.assertEqual([os.path.basename(p) for p in downloaded], [f"{stem}.out"])
+        jobs = {job.id: job for job in scan_folder(self.root).jobs}
+        self.assertEqual(jobs["a1"].state, STATE_FAILED)
+        self.assertEqual(jobs["b2"].state, STATE_DONE)
+        self.assertEqual([os.path.basename(p) for p in jobs["a1"].downloaded_files], ["mol1.out"])
+
     def test_a_job_with_no_record_downloads_as_before(self):
         transport = FakeTransport(make_host()).when("ls -p -1", stdout="mol.out\n")
         transport.fail_downloads = (METADATA_NAME, SENTINEL_NAME)

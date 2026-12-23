@@ -55,6 +55,41 @@ def _make_control_dir() -> str:
     return tempfile.mkdtemp(prefix="mpjssh_")
 
 
+#: Bytes per second below which an upload counts as stalled.
+_SLOWEST_UPLOAD = 100_000
+
+
+def _size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def _run_while_growing(argv, timeout: int, path: str, options: dict):
+    """``subprocess.run`` whose time limit starts again while ``path`` grows.
+
+    The size of a download is not known beforehand, and a large result over a
+    slow link is not a stalled one.
+    """
+    with subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options
+    ) as process:
+        seen = _size(path)
+        while True:
+            try:
+                output, errors = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                now = _size(path)
+                if now > seen:
+                    seen = now
+                    continue
+                process.kill()
+                process.communicate()
+                raise
+            return subprocess.CompletedProcess(argv, process.returncode, output, errors)
+
+
 class OpenSSHTransport(Transport):
     """Runs one ``ssh``/``scp`` process per operation."""
 
@@ -137,17 +172,19 @@ class OpenSSHTransport(Transport):
 
     # --- execution ----------------------------------------------------------
 
-    def _spawn(self, argv: List[str], timeout: int, what: str) -> CommandResult:
+    def _spawn(self, argv: List[str], timeout: int, what: str, growing: str = "") -> CommandResult:
+        """Run ssh or scp; ``growing`` is the local file a download fills."""
+        options = {
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "creationflags": _NO_WINDOW,
+        }
         try:
-            proc = subprocess.run(
-                argv,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                creationflags=_NO_WINDOW,
-            )
+            if growing:
+                proc = _run_while_growing(argv, timeout, growing, options)
+            else:
+                proc = subprocess.run(argv, capture_output=True, timeout=timeout, **options)
         except FileNotFoundError as exc:
             raise TransportError(
                 f"{argv[0]} not found. Install an OpenSSH client or use the paramiko backend."
@@ -232,7 +269,9 @@ class OpenSSHTransport(Transport):
 
     def upload(self, local_path: str, remote_path: str) -> None:
         argv = self._scp_argv(local_path, self._remote_spec(remote_path))
-        result = self._spawn(argv, int(self.host.command_timeout or 60) * 10, "upload")
+        limit = int(self.host.command_timeout or 60) * 10
+        limit += _size(local_path) // _SLOWEST_UPLOAD
+        result = self._spawn(argv, limit, "upload")
         if not result.ok:
             raise TransportError(
                 f"Upload of {os.path.basename(local_path)} failed: "
@@ -242,7 +281,9 @@ class OpenSSHTransport(Transport):
     def download(self, remote_path: str, local_path: str) -> None:
         os.makedirs(os.path.dirname(os.path.abspath(local_path)), exist_ok=True)
         argv = self._scp_argv(self._remote_spec(remote_path, download=True), local_path)
-        result = self._spawn(argv, int(self.host.command_timeout or 60) * 10, "download")
+        result = self._spawn(
+            argv, int(self.host.command_timeout or 60) * 10, "download", growing=local_path
+        )
         if not result.ok:
             raise TransportError(
                 f"Download of {remote_path} failed: "

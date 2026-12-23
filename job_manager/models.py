@@ -627,6 +627,9 @@ class Job:
     script_name: str = ""
     #: Completion sentinel name; empty means :data:`SENTINEL_NAME`.
     sentinel_name: str = ""
+    #: sha256 of each file as it was uploaded, by name: a result of the same
+    #: name is the job's own only if it differs.
+    input_digests: Dict[str, str] = field(default_factory=dict)
     fetch_globs: List[str] = field(default_factory=list)
     auto_download: bool = True
     downloaded: bool = False

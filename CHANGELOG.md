@@ -6,6 +6,59 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.6 — 2026-12-23
+
+### Wrong results
+
+- **Wrong results** (up to 3.24.5): a result with the same name as an uploaded
+  input was reported as downloaded although it was not. An ORCA optimisation of
+  `mol.inp` that reads `mol.xyz` writes the optimised geometry to `mol.xyz`, and
+  **Job Files** opened the starting geometry. The host's file is now saved as
+  `mol.result.xyz` when it differs; the input is never overwritten. The same
+  held for an updated Gaussian `.chk`. Redo: anything that used such a file as
+  the result of the job; download it again.
+- **Wrong results** (up to 3.24.5): an input changed between **Submit** and its
+  upload ran in its changed form, for a job that waited for other transfers or
+  for its predecessor. The inputs are now copied when **Submit** is pressed.
+  Above 64 MiB together they are compared instead, and a changed one stops the
+  submission. Check jobs whose input was edited right after submitting.
+- **Wrong results** (up to 3.24.5): jobs that downloaded into one folder
+  replaced each other's record and exit code, and **Rebuild from Folder** gave
+  all outputs to the last one, so a failed job could read DONE. Both files now
+  carry the job id. A folder downloaded earlier keeps the mix-up until its jobs
+  are downloaded again.
+
+### Other fixes
+
+- A failed file transfer is shown with the file and the reason, and the job is
+  not counted as downloaded. A large download no longer stops at ten minutes
+  while it is still making progress, and an upload gets time for its size.
+- Input `job.gjf`, `job.com` or `job.inp`: the output `job.log` is downloaded.
+  It had the name of the wrapper's log, which now steps aside.
+- NWChem memory is multiplied by the number of processes; it is per process.
+  `memory total 4000 mb` with 8 tasks requested 4000 MB instead of 32000 MB.
+- SGE: `h_vmem` is the memory divided by the slots of a `-pe` line, because SGE
+  counts it once for each slot. More than one core without a `-pe` line asks
+  before submitting. On a site that defines `h_vmem` for the whole job, enter
+  the total times the slots.
+- Job Server hosts: the built-in CP2K, GAMESS, NWChem, Quantum ESPRESSO and
+  VASP templates start one process for each reserved CPU instead of one.
+  Commands saved earlier are not changed.
+- Changing the Remote root or Queueing of a host with unfinished jobs asks
+  first, because those jobs then read LOST.
+- Cancelling a job that has just finished leaves its result alone: it is shown
+  as it ended and downloaded.
+- A job that a Job Server no longer shows to this account is marked LOST with
+  the reason and no longer stops the updates of the other jobs.
+- A failed `squeue` or `qstat` no longer marks all running jobs LOST when the
+  login files print something.
+- A job queued while its helper could not be started stays in the list as
+  waiting, with a message, instead of FAILED. Submitted again, it ran twice.
+- Hosts without a queue: a finished job no longer stays RUNNING when another
+  process has its process id after a reboot.
+- A commented `# %pal` line in an ORCA input is not read, and linked files are
+  listed with **Download every output file**.
+
 ## 3.24.5 — 2026-12-23
 
 - **Wrong results** (up to 3.24.4): **Job Files** of an older job opened the

@@ -313,6 +313,10 @@ class Scheduler(ABC):
     #: Nonempty when an absolute -a date must be formatted on the qsub host.
     start_time_prefix: str = ""
 
+    def request_warning(self, preset: SubmitPreset, host_options: str = "") -> str:
+        """What this queue would silently leave out of the request, or ""."""
+        return ""
+
     # --- script -------------------------------------------------------------
 
     @abstractmethod

@@ -40,7 +40,8 @@ from .models import Job, sanitize_name
 METADATA_PREFIX = ".moleditpy_job"
 METADATA_NAME = METADATA_PREFIX + ".json"
 #: The record a Job Server writes about a job it runs.
-SERVER_METADATA_NAME = ".moleditpy_server_job.json"
+SERVER_METADATA_PREFIX = ".moleditpy_server_job"
+SERVER_METADATA_NAME = SERVER_METADATA_PREFIX + ".json"
 
 FORMAT = "moleditpy-job"
 SERVER_FORMAT = "moleditpy-server-job"
@@ -60,6 +61,7 @@ _LOCAL_ONLY = frozenset(
         "downloaded",
         "downloaded_files",
         "download_stamps",
+        "input_digests",
         "number",
         "server_queue_ahead",
         "updated_at",
@@ -97,12 +99,21 @@ def metadata_name_for(job: Job) -> str:
     return METADATA_NAME
 
 
+def local_name_for(job: Job, name: str) -> str:
+    """The name a job's record or exit-code file gets in a results folder here.
+
+    Always per job: results go beside the input by default, so a folder holds
+    many jobs, and under the shared names each download replaced the last one's.
+    """
+    tag = "_" + sanitize_name(job.id, fallback="job")
+    stem, extension = os.path.splitext(name) if name.endswith(".json") else (name, "")
+    return name if stem.endswith(tag) else f"{stem}{tag}{extension}"
+
+
 def is_metadata_name(name: str) -> bool:
     """True for either record, by its leaf name."""
     leaf = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
-    return (leaf.startswith(METADATA_PREFIX) and leaf.endswith(".json")) or (
-        leaf == SERVER_METADATA_NAME
-    )
+    return leaf.startswith((METADATA_PREFIX, SERVER_METADATA_PREFIX)) and leaf.endswith(".json")
 
 
 def _safe(call, fallback: str = "") -> str:
@@ -304,6 +315,10 @@ def write_local_record(
         else metadata_name_for(job)
     )
     path = os.path.join(directory, name)
+    own = os.path.join(directory, local_name_for(job, METADATA_NAME))
+    if os.path.isfile(own):
+        # Brought here by a download.
+        path = own
     previous = read_file(path)
     if previous is not None and (previous.get("job") or {}).get("id") not in (None, job.id):
         # Two jobs downloaded into one folder: the second keeps a file of its
@@ -482,6 +497,7 @@ __all__ = [
     "is_metadata_name",
     "job_from_records",
     "locate_job_folder",
+    "local_name_for",
     "metadata_name_for",
     "note_history",
     "parse",

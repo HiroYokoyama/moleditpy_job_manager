@@ -35,7 +35,9 @@ and the [security model](SECURITY_MODEL.md) for storage and trust boundaries.
 The job list is not the only copy of a job. When a job is queued, Job Manager
 writes `.moleditpy_job.json` into its directory on the host, beside the
 `.moleditpy_rc` sentinel (`.moleditpy_job_<job id>.json` in a directory you
-chose, which other jobs may share). It holds:
+chose, which other jobs may share). A download brings both files along, always
+with the job id in their names, because results of many jobs may share a folder.
+The record holds:
 
 | Section | What |
 |---|---|

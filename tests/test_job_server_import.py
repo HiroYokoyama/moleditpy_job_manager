@@ -85,6 +85,30 @@ def test_the_same_server_job_gets_the_same_local_id_everywhere():
     assert first[0].id == second[0].id
 
 
+def test_one_job_the_account_cannot_see_does_not_stop_the_others():
+    from job_manager.job_server_client.client import ClientError
+
+    backend = _backend([_record("a", "RUNNING", exit_code=None)])
+    listed = backend.client.request
+    code = "job_missing"
+
+    def request(method, path):
+        if path == "/jobs/gone":
+            raise ClientError(404, {"code": code, "message": "Job not found"})
+        return listed(method, path)
+
+    backend.client.request = request
+    gone = Job(id="1", name="gone", remote_job_id="gone", state="RUNNING")
+    other = Job(id="2", name="other", remote_job_id="a", state="PENDING")
+    result = backend.poll([gone, other])
+    assert result["1"] == "LOST" and result["2"] == "RUNNING"
+    assert "no longer shows" in gone.last_error
+    # Any other 404, as from a proxy in between, says nothing about the job.
+    code = "not_found"
+    with pytest.raises(ClientError):
+        backend.poll([gone])
+
+
 def test_nothing_to_take_skips_the_capabilities_request():
     backend = _backend([_record("a", "DONE")])
     assert backend.untracked(set()) == []

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import os
+import shutil
+import tempfile
 import time
 from typing import List, Optional
 
@@ -16,8 +18,64 @@ from .models import (
     SubmitPreset,
     sanitize_name,
 )
+from .result_files import file_digest, file_stamp
 from .runner import submit_job, submit_to_runner
 from .tasks import run_async
+
+
+#: Inputs up to this size together are copied when Submit is pressed. Larger
+#: ones are only compared, so the window does not stop to copy gigabytes.
+SNAPSHOT_BYTES = 64 * 1024 * 1024
+
+
+class InputSnapshot:
+    """The input files as they were when Submit was pressed.
+
+    The upload can start much later, behind other transfers or while a chained
+    job waits for its predecessor, and by then the same file may hold the next
+    calculation.
+    """
+
+    def __init__(self, paths: List[str]):
+        self.paths = list(paths)
+        self._folder = ""
+        self._stamps = {}
+        try:
+            total = sum(os.path.getsize(path) for path in paths)
+            if total <= SNAPSHOT_BYTES:
+                self._folder = tempfile.mkdtemp(prefix="moleditpy_submit_")
+                self.paths = [self._copy(index, path) for index, path in enumerate(paths)]
+                return
+        except OSError:
+            # A missing or unreadable input is reported by the upload.
+            self.remove()
+            self.paths = list(paths)
+        self._stamps = {path: file_stamp(path) for path in paths}
+
+    def _copy(self, index: int, path: str) -> str:
+        # A folder each: two inputs with one name are refused later, by name.
+        folder = os.path.join(self._folder, str(index))
+        os.mkdir(folder)
+        return shutil.copy2(path, os.path.join(folder, os.path.basename(path)))
+
+    def check(self) -> None:
+        """Refuse a file too large to copy that has changed since."""
+        for path, stamp in self._stamps.items():
+            if stamp is not None and file_stamp(path) != stamp:
+                raise ValueError(
+                    f"{os.path.basename(path)} was changed after Submit was pressed and before "
+                    "it was uploaded; the job was not submitted. Submit it again."
+                )
+
+    def digests(self) -> dict:
+        return {
+            os.path.basename(path): file_digest(path) for path in self.paths if os.path.isfile(path)
+        }
+
+    def remove(self) -> None:
+        if self._folder:
+            shutil.rmtree(self._folder, ignore_errors=True)
+            self._folder = ""
 
 
 class SubmissionWorkflow:
@@ -124,14 +182,22 @@ class SubmissionWorkflow:
             raise
         self.service.jobs_changed.emit()
         # Basename is the same either way, so {input} means the same thing for both.
-        to_upload = list(upload_files) if upload_files else list(local_files)
+        snapshot = InputSnapshot(list(upload_files) if upload_files else list(local_files))
+        to_upload = snapshot.paths
 
         worker_job = copy.deepcopy(job)
         worker_host = copy.deepcopy(host)
         worker_preset = copy.deepcopy(preset)
 
         def work() -> Job:
+            try:
+                return submit_now()
+            finally:
+                snapshot.remove()
+
+        def submit_now() -> Job:
             job, host, preset = worker_job, worker_host, worker_preset
+            job.input_digests = snapshot.digests()
             if host.is_job_server:
                 from .server_backend import backend_for
 
@@ -148,6 +214,7 @@ class SubmissionWorkflow:
                 # accepts: nothing is left to wait for, as on the SSH path.
                 if after_job and not after_id and not after_job.is_terminal:
                     raise ValueError("Job Server predecessor has not been submitted on this host")
+                snapshot.check()
                 return backend_for(host).submit(preset, job, to_upload, after_id or None)
             # Resolved here, not at dispatch: reading the pid too early (before
             # submission) chained the second of two quick submissions behind
@@ -157,6 +224,7 @@ class SubmissionWorkflow:
             # two minutes and needs no connection, so opening first held an
             # idle ssh/ControlMaster the whole time.
             run_after = self.service._chain_pid(after_job, require_success=not job.chain_any)
+            snapshot.check()
             transport = self.service.transport_for(host)
             try:
                 if host.uses_remote_runner:
@@ -287,9 +355,14 @@ class SubmissionWorkflow:
             stored.sentinel_name = job.sentinel_name
             stored.command = job.command
             stored.submitted_at = job.submitted_at
+            stored.input_digests = job.input_digests
+            stored.last_error = job.last_error
             stored.touch(job.state)
         self.service.store.save_jobs()
         self.service.message.emit(f"Submitted {job.name} as {job.remote_job_id}")
+        if job.last_error:
+            # Queued, but the helper that starts it could not be reached.
+            self.service.error.emit(f"{job.name}: {job.last_error}")
         # prime, not start: the first status query comes seconds later, not a full interval.
         self.service.poller.prime(job.host_id)
         self.service.job_updated.emit(job.id)
