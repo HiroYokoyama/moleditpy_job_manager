@@ -109,6 +109,23 @@ _PS_GPU_FUNCTIONS = (
 )
 
 
+#: Where this process now is, as a full path with "~" resolved. Set-Location
+#: and the other cmdlets understand a leading "~"; the ``-File`` of a new
+#: PowerShell does not, and a remote host's default root starts with one -- so
+#: every path handed to a new process is built from this, after Set-Location.
+_PS_HERE = "$__moleditpy_dir = (Get-Location).ProviderPath"
+
+
+def _file_argument(expression: str) -> str:
+    """A path as an element of ``Start-Process -ArgumentList``.
+
+    The elements are joined with spaces and nothing is quoted on the way, so a
+    path with a space reached the new process cut off at it. The double quotes
+    are part of the argument, for the new process to read.
+    """
+    return f"('\"' + (Join-Path $__moleditpy_dir {expression}) + '\"')"
+
+
 def _join(*parts: str) -> str:
     """Join a Windows path, tolerating either separator on the way in.
 
@@ -164,6 +181,7 @@ def build_job_script(
         lines.append(f"{REQUIRE_SUCCESS_TAG} {1 if require_success else 0}")
     lines += [
         f"Set-Location -LiteralPath {ps_quote(job_dir)}",
+        _PS_HERE,
         # Start-Process rather than `&` with a `>` redirect, for two reasons.
         # Every path is absolute because this script is started by the runner,
         # so the working directory it inherits is the *runner's*. And `>` in
@@ -172,10 +190,10 @@ def build_job_script(
         # read. Start-Process copies the child's bytes through untouched.
         f"$__moleditpy_shell = {_PS_SHELL}",
         "$__moleditpy_p = Start-Process -FilePath $__moleditpy_shell -ArgumentList "
-        f"{_PS_ARGS},{ps_quote(_join(job_dir, script_name))} "
-        f"-WorkingDirectory {ps_quote(job_dir)} "
-        f"-RedirectStandardOutput {ps_quote(_join(job_dir, log_name))} "
-        f"-RedirectStandardError {ps_quote(_join(job_dir, log_name + '.err'))} "
+        f"{_PS_ARGS},{_file_argument(ps_quote(_join(script_name)))} "
+        "-WorkingDirectory $__moleditpy_dir "
+        f"-RedirectStandardOutput (Join-Path $__moleditpy_dir {ps_quote(_join(log_name))}) "
+        f"-RedirectStandardError (Join-Path $__moleditpy_dir {ps_quote(_join(log_name + '.err'))}) "
         "-WindowStyle Hidden -Wait -PassThru",
         "$__moleditpy_rc = $__moleditpy_p.ExitCode",
         "if ($null -eq $__moleditpy_rc) { $__moleditpy_rc = 0 }",
@@ -189,6 +207,8 @@ def build_job_script(
 def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS) -> str:
     """The runner itself, with its own directory baked in."""
     quoted = ps_quote(directory)
+    # Outside the f-strings; see enqueue_command.
+    running = "('running\\' + $entry)"
     # Fractional allowed: production passes 5, and the tests that drive a real
     # runner would otherwise pay a whole second per dispatch.
     poll = max(0.1, float(poll_seconds))
@@ -202,7 +222,7 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             # working directory differs between Windows PowerShell 5.1 and
             # pwsh 7. Everything handed to Start-Process is therefore absolute,
             # so neither reading is wrong.
-            f"$__moleditpy_dir = {quoted}",
+            _PS_HERE,
             # The runner keeps its own log: it is started without redirection
             # (see ensure_runner_command), so nothing else would catch its
             # errors.
@@ -399,7 +419,7 @@ def build_runner_script(directory: str, poll_seconds: int = RUNNER_POLL_SECONDS)
             "    }",
             "    try {",
             "    $proc = Start-Process -FilePath $__moleditpy_shell -ArgumentList "
-            f"{_PS_ARGS},(Join-Path $__moleditpy_dir ('running\\' + $entry)) "
+            f"{_PS_ARGS},{_file_argument(running)} "
             "-WorkingDirectory $__moleditpy_dir -WindowStyle Hidden -PassThru",
             "    } finally { if ($devs) { $env:CUDA_VISIBLE_DEVICES = $savedDevices } }",
             # Written then moved, as in the bash runner: Set-Content creates
@@ -649,16 +669,16 @@ def ensure_runner_command(directory: str, script_name: str) -> str:
         # Absolute, and with an explicit working directory: Start-Process
         # resolves relative paths against PowerShell's location in pwsh 7 and
         # against the process's working directory in 5.1.
-        f"$__moleditpy_shell = {_PS_SHELL}; "
+        f"$__moleditpy_shell = {_PS_SHELL}; {_PS_HERE}; "
         f"$proc = Start-Process -FilePath $__moleditpy_shell -ArgumentList {_PS_ARGS},"
-        f"{ps_quote(_join(directory, script_name))} "
+        f"{_file_argument(ps_quote(script_name))} "
         # No -Redirect*: with one, Start-Process creates the child inheriting
         # every inheritable handle of this process -- the pipe the plugin reads
         # this command's output through among them. The command then did not
         # return until the runner exited, which is when the whole queue had
         # drained: a submission behind an hour-long job waited the hour. The
         # runner writes its own log instead (Start-Transcript).
-        f"-WorkingDirectory {quoted} -WindowStyle Hidden -PassThru; "
+        "-WorkingDirectory $__moleditpy_dir -WindowStyle Hidden -PassThru; "
         "Set-Content -LiteralPath 'lock\\pid' -Value $proc.Id -Encoding ascii; "
         "Set-Content -LiteralPath 'lock\\features' -Value holds1 -Encoding ascii; "
         "'started'"
@@ -751,11 +771,11 @@ def force_command(directory: str, entry: str) -> str:
         f"if ($d) {{ New-Item -ItemType Directory -Force -Path {ps_quote(GPU_DIR)} | Out-Null; "
         f"Set-Content -LiteralPath {ps_quote(_join(GPU_DIR, entry))} -Value $d -Encoding ascii; "
         "$env:CUDA_VISIBLE_DEVICES = $d }; "
-        f"$__moleditpy_shell = {_PS_SHELL}; "
+        f"$__moleditpy_shell = {_PS_SHELL}; {_PS_HERE}; "
         f"$proc = Start-Process -FilePath $__moleditpy_shell -ArgumentList {_PS_ARGS},"
-        f"{ps_quote(_join(directory, running))} "
+        f"{_file_argument(ps_quote(running))} "
         # Not redirected, for the reason given in ensure_runner_command.
-        f"-WorkingDirectory {quoted} -WindowStyle Hidden -PassThru; "
+        "-WorkingDirectory $__moleditpy_dir -WindowStyle Hidden -PassThru; "
         f"Set-Content -LiteralPath {temp} -Value $proc.Id -Encoding ascii; "
         f"Move-Item -LiteralPath {temp} -Destination {pid_file} -Force; "
         f"'{FORCED}'"
