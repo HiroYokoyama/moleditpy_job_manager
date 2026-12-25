@@ -6,6 +6,13 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.7 — 2026-12-26
+
+### Fixed
+
+- **File Browser** on the toolbar and under **Tools** was greyed out when every
+  host was a Job Server, although it can browse one.
+
 ## 3.24.6 — 2026-12-23
 
 ### Wrong results
