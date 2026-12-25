@@ -623,9 +623,7 @@ class JobsDialog(QDialog):
             # leaves the list itself as it is.
             "write_records": self.model.rowCount() > 0,
             "ssh_terminal": any(supports_ssh(host) for host in self.service.store.hosts.values()),
-            "file_browser": any(
-                not host.is_job_server for host in self.service.store.hosts.values()
-            ),
+            "file_browser": bool(self.service.store.hosts),
             "ssh_job_terminal": supports_ssh(job_host),
             "reload": live,
             "cancel": bool(live and job and job.is_active),

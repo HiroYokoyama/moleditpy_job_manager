@@ -503,6 +503,12 @@ class TestEntryPoints(DialogTestCase):
         self.assertIn("on_open_callback", kwargs)
         browser.return_value.show.assert_called_once()
 
+    def test_it_is_enabled_when_every_host_is_a_job_server(self):
+        self.store.add_host(make_host(id="srv", name="srv", backend=BACKEND_JOB_SERVER))
+        self.store.remove_host(self.host.id)
+        self.monitor._update_actions()
+        self.assertTrue(self.monitor.job_actions["file_browser"].isEnabled())
+
     def test_a_job_server_is_offered_with_its_virtual_job_folders(self):
         self.store.add_host(make_host(id="srv", name="srv", backend=BACKEND_JOB_SERVER))
         hosts = host_file_browser.browsable_hosts(self.service)
