@@ -5,9 +5,12 @@
 This plugin opens SSH connections on the user's behalf, so a few properties are
 guaranteed by design and are covered by tests:
 
-- **No credential is ever written to disk.** Host profiles store hostname, user,
-  port, key *path* and backend only. A paramiko password lives in memory for the
-  session and is requested again after a restart.
+- **Your SSH passwords are never written to disk.** SSH host profiles store
+  hostname, user, port, key *path* and backend. A paramiko password lives in
+  memory for the session and is requested again after a restart. Some secrets are
+  stored: the local API token (`api_token`, `api.json`), a chat webhook URL if
+  you set one, and, for Job Server hosts, a device private key (DPAPI on Windows,
+  a private file elsewhere). See the [security model](docs/SECURITY_MODEL.md).
 - **Unknown host keys are rejected, never auto-accepted.** The OpenSSH backend
   defers to the system client; the paramiko backend uses `RejectPolicy` and adds
   a key only after the user confirms the fingerprint shown to them.
