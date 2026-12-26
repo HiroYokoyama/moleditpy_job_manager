@@ -6,6 +6,17 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.8 — 2026-12-26
+
+### Fixed
+
+- A job started with **Force** on a Linux, macOS or WSL host could, rarely, be
+  taken for a finished one at the moment it started. It was then moved out of
+  the queue without having run and was not reported as done, or it ran without
+  being counted against the limits. The helper now looks at the job again
+  before it retires it. A helper that is already running on a host keeps the
+  old behaviour until its queue is empty.
+
 ## 3.24.7 — 2026-12-26
 
 ### Fixed
