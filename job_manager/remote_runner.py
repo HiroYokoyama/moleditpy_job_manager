@@ -525,6 +525,11 @@ reap() {{
       if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
         continue
       fi
+      # A forced start holds the entry with its own shell's pid, swaps the
+      # job's in and exits. Between the read and the check above, that left a
+      # dead pid for a job just starting: moved to done/ before bash had
+      # opened its script, it never ran. A changed pid waits for the next pass.
+      [ "$(cat "pids/$entry" 2>/dev/null)" = "$pid" ] || continue
     fi
     # An empty pid file means the job could not be started at all; either way
     # it is over, and leaving it in running/ would hold its cores for ever.

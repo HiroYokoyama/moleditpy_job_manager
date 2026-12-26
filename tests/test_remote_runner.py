@@ -276,6 +276,36 @@ class TestItRunsWhatIsQueued(RunnerHarness):
         still_there = subprocess.run([BASH, "-c", f"kill -0 {lingering}"], timeout=10)
         self.assertEqual(still_there.returncode, 0, "the stand-in process ended early")
 
+    def test_a_forced_start_swapping_its_pid_is_not_taken_for_a_finished_job(self):
+        # A forced start holds the entry with its own shell's pid, swaps the
+        # job's in and exits. When that fell between the reaper's read and its
+        # `kill -0`, the job was moved to done/ before bash had opened its
+        # script, and never ran. `cat` is where the swap is made to happen.
+        script = build_runner_script(self.dir)
+        reap = script[script.index("reap() {") : script.index("# True when everything $1")]
+        entry = "job_0001_aaa.sh"
+        with open(os.path.join(self.dir, "running", entry), "w", encoding="utf-8") as handle:
+            handle.write("exit 0\n")
+        program = f"""
+cd "{self.dir}" || exit 1
+gone=$("$BASH" -c 'echo $$')
+sleep 20 > /dev/null 2>&1 < /dev/null &
+job=$!
+echo "$gone" > "pids/{entry}"
+cat() {{ command cat "$@"; echo "$job" > "pids/{entry}"; }}
+{reap}
+reap
+echo "running:$(ls running) pid:$([ "$(command cat "pids/{entry}")" = "$job" ] && echo kept)"
+# The job itself then ends without an exit code: that one is over.
+kill "$job"; wait "$job" 2>/dev/null
+reap
+echo "after:$(ls running)"
+"""
+        done = subprocess.run([BASH, "-c", program], capture_output=True, text=True, timeout=30)
+        self.assertEqual(
+            done.stdout.split(), [f"running:{entry}", "pid:kept", "after:"], done.stderr
+        )
+
     def test_it_exits_once_the_queue_empties(self):
         self.enqueue("aaa", "exit 0")
 
