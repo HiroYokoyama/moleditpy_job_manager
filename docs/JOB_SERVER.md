@@ -64,7 +64,8 @@ a device on the server invalidates its tokens; use a new key file to reenroll.
 
 The server accepts uploaded input files, native commands, CPU/memory/walltime
 requests and same-server dependencies. HPC modules/directives, existing remote
-directories, relay inputs, force-run and scheduled start times are rejected.
+directories, relay inputs, scheduled start times and force-run at submission are rejected.
+An administrator can still force a waiting job afterwards with **Force run**.
 Cancellation preserves the server's dependency rules; use **after-any** when a
 dependent should continue after failure/cancellation.
 

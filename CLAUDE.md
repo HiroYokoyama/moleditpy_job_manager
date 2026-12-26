@@ -7,7 +7,8 @@ Guidance for Claude Code (claude.ai/code) working in this repository.
 `moleditpy_job_manager` is a MoleditPy plugin: submit calculations to a remote
 machine over SSH (or to this one, with no SSH), track them, fetch the results.
 Entry point is `job_manager/__init__.py::initialize(context)`, which registers
-two menu entries under **Extensions > Job Manager**.
+five menu entries under **Extensions > Job Manager** (Submit Job, Job Monitor,
+Settings, Local API, About).
 
 Job state lives in `~/.moleditpy/job_manager/` — *outside* the plugin folder,
 because the Plugin Installer replaces the package directory wholesale on update
@@ -44,7 +45,7 @@ helper at `scripts/dispatch_scheduler_validation.py`.
 | `service.py` | The session object: submit, poll, download, cancel |
 | `runner.py` | What actually happens on the host, per operation |
 | `schedulers/` | One module per queue system; `base.py` builds the run script |
-| `transport/` | `openssh`, `paramiko`, `local` — run a command, move a file |
+| `transport/` | `openssh`, `paramiko`, `local`, `wsl` — run a command, move a file |
 | `remote_runner*.py` | The helper queue for hosts with no scheduler (bash / PowerShell) |
 | `api_core.py` | what an API request means. Pure stdlib, so the pytest-only CI job covers it |
 | `api_server.py` | the loopback socket, the token, and the queued hop onto the GUI thread |
