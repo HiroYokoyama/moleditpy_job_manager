@@ -64,16 +64,14 @@ class TestWhatItSays(AboutTestCase):
         self.assertTrue(flags & Qt.TextInteractionFlag.TextSelectableByMouse)
 
     def test_it_does_not_dump_the_installer_blurb(self):
-        # PLUGIN_DESCRIPTION is a paragraph written for the catalogue. Someone
-        # who opened this to read a version number should not have to scroll
-        # past it.
+        # PLUGIN_DESCRIPTION is written for the catalogue; this is opened to
+        # read a version number.
         from job_manager import PLUGIN_DESCRIPTION
 
         shown = " ".join(
             child.text() for child in self.dialog.findChildren(type(self.dialog.lbl_version))
         )
         self.assertNotIn(PLUGIN_DESCRIPTION, shown)
-        self.assertLess(len(shown), len(PLUGIN_DESCRIPTION))
 
 
 class TestItIsReachable(unittest.TestCase):

@@ -61,10 +61,9 @@ class TestMetadata(unittest.TestCase):
         # blocking an install on it.
         self.assertEqual(job_manager.PLUGIN_OPTIONAL_DEPENDENCIES, ["paramiko", "cryptography"])
 
-    def test_the_description_says_what_the_optional_one_buys(self):
-        # The Installer's optional section points at the description for what
-        # the package is for, so the description has to answer that.
-        self.assertIn("paramiko", job_manager.PLUGIN_DESCRIPTION)
+    def test_the_description_stays_short(self):
+        # One sentence in the Installer's list; the README has the details.
+        self.assertLess(len(job_manager.PLUGIN_DESCRIPTION), 150)
 
     def test_supported_app_version_range(self):
         self.assertIn(">=5.0.0", job_manager.PLUGIN_SUPPORTED_MOLEDITPY_VERSION)

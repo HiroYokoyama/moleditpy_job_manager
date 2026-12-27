@@ -28,6 +28,7 @@ from job_manager.models import (  # noqa: E402
 from job_manager.service import JobService  # noqa: E402
 from job_manager.status_widget import JobStatusWidget, install  # noqa: E402
 from job_manager.store import JobStore  # noqa: E402
+from job_manager.theme import CY_GREEN, CY_GREY  # noqa: E402
 from PySide6.QtCore import QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent  # noqa: E402
 from PySide6.QtWidgets import QMainWindow  # noqa: E402
@@ -119,6 +120,48 @@ class TestResumingAfterRestart(TrackingTestCase):
 
         self.assertIsNone(job_manager.get_service(create=False))
 
+    def _launch_in_a_window(self):
+        window = QMainWindow()
+        self.addCleanup(window.deleteLater)
+        self.context.get_main_window.return_value = window
+        job_manager.initialize(self.context)
+        return window.statusBar().findChildren(JobStatusWidget)
+
+    def test_an_idle_launch_shows_the_grey_counter_without_a_service(self):
+        (widget,) = self._launch_in_a_window()
+
+        self.assertIsNone(job_manager.get_service(create=False))
+        self.assertEqual(widget.text(), "Jobs: none")
+        self.assertFalse(widget.isHidden())
+
+    def test_an_idle_launch_with_the_counter_switched_off_shows_nothing(self):
+        store = JobStore(self.tmp)
+        store.set_pref("status_bar_counter", False)
+        store.save_settings()
+
+        (widget,) = self._launch_in_a_window()
+
+        self.assertTrue(widget.isHidden())
+
+    def test_the_idle_counter_follows_the_service_once_there_is_one(self):
+        (widget,) = self._launch_in_a_window()
+
+        service = job_manager.get_service()
+        job = make_job(name="run", state=STATE_RUNNING)
+        service.store.jobs[job.id] = job
+        service.jobs_changed.emit()
+
+        self.assertIs(job_manager._status_widget, widget)
+        self.assertEqual(widget.text(), "Jobs: 1 running")
+
+    def test_a_click_on_the_idle_counter_opens_the_monitor(self):
+        (widget,) = self._launch_in_a_window()
+
+        with patch("job_manager.show_monitor") as show:
+            widget.mouseReleaseEvent(_click_event(Qt.MouseButton.LeftButton))
+
+        show.assert_called_once()
+
     def test_the_store_is_read_once_not_twice(self):
         # The peek and the service used to build a JobStore each, parsing both
         # files twice at every launch and leaving two views of the same jobs.
@@ -146,6 +189,9 @@ class TestStatusBarIndicator(TrackingTestCase):
         self.addCleanup(service.shutdown)
         return service
 
+    def _shown_colour(self, widget) -> str:
+        return widget.palette().color(widget.foregroundRole()).name()
+
     def test_counts_running_queued_and_blocked_separately(self):
         dead = make_job(name="opt", state=STATE_FAILED)
         service = self._service(
@@ -167,14 +213,39 @@ class TestStatusBarIndicator(TrackingTestCase):
         self.assertEqual(widget.summary(), "1 running")
         self.assertIn("1 running", widget.text())
 
-    def test_nothing_active_hides_the_widget(self):
+    def test_nothing_active_is_shown_in_grey(self):
         service = self._service(make_job(name="done", state=STATE_FAILED))
         widget = JobStatusWidget(service)
         self.addCleanup(widget.detach)
 
         self.assertEqual(widget.summary(), "")
         # isHidden(), not isVisible(): a widget whose window was never shown is
-        # not "visible" either way, so isVisible() would pass for both cases.
+        # not "visible" either way.
+        self.assertFalse(widget.isHidden())
+        self.assertEqual(widget.text(), "Jobs: none")
+        self.assertEqual(self._shown_colour(widget), CY_GREY)
+
+    def test_the_colour_follows_the_jobs(self):
+        job = make_job(name="run", state=STATE_RUNNING)
+        service = self._service(job)
+        widget = JobStatusWidget(service)
+        self.addCleanup(widget.detach)
+        self.assertEqual(self._shown_colour(widget), CY_GREEN)
+
+        job.state = STATE_FAILED
+        service.jobs_changed.emit()
+        self.assertEqual(self._shown_colour(widget), CY_GREY)
+
+        job.state = STATE_RUNNING
+        service.jobs_changed.emit()
+        self.assertEqual(self._shown_colour(widget), CY_GREEN)
+
+    def test_switched_off_in_settings_it_stays_hidden_without_jobs(self):
+        service = self._service()
+        service.store.set_pref("status_bar_counter", False)
+        widget = JobStatusWidget(service)
+        self.addCleanup(widget.detach)
+
         self.assertTrue(widget.isHidden())
 
     def test_switched_off_in_settings_it_stays_hidden(self):
@@ -240,7 +311,7 @@ class TestStatusBarIndicator(TrackingTestCase):
         service.store.jobs[job.id] = job
         service.jobs_changed.emit()
 
-        self.assertEqual(widget.text(), "")
+        self.assertEqual(widget.text(), "Jobs: none")
 
     def test_it_is_added_to_a_real_status_bar(self):
         service = self._service(make_job(state=STATE_RUNNING))

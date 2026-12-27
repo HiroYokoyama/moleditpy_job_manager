@@ -426,8 +426,12 @@ class TestStatusWidgetDarkModeFix(DialogTestCase):
         )
         self.assertEqual(palette_color.name().lower(), theme.CY_GREEN.lower())
 
+    def test_idle_widget_is_grey(self):
+        widget = self._make_widget()
+        self.assertEqual(widget._color, theme.CY_GREY)
+
     def test_hidden_widget_has_no_colour(self):
-        # No active jobs → widget is hidden and _color is cleared.
+        self.store.set_pref("status_bar_counter", False)
         widget = self._make_widget()
         self.assertEqual(widget._color, "")
 

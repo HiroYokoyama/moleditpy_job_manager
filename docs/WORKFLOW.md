@@ -757,7 +757,7 @@ queue id, a state.
 ### Being told when a job ends
 
 The status bar counter (**Show the job count in MoleditPy's status bar** in
-**Settings...** hides it) and the icon badge both answer "how many are running",
+**Settings...** hides it; with no active job it reads **Jobs: none** in grey) and the icon badge both answer "how many are running",
 which is a number you have to go and look at. For a calculation that runs for
 hours the useful moment is the *transition*, so a desktop notification is
 raised when a job finishes, fails, or disappears from the queue — naming the

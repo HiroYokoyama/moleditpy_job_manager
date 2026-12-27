@@ -17,10 +17,10 @@ import logging
 from typing import Any, Optional
 
 PLUGIN_NAME = "Job Manager"
-PLUGIN_VERSION = "3.24.8"
+PLUGIN_VERSION = "3.24.9"
 PLUGIN_AUTHOR = "HiroYokoyama"
 
-PLUGIN_DESCRIPTION = "Submit calculations to remote HPC clusters over SSH, track queue status, and fetch results back into MoleditPy. Ready-made command lines for ORCA, Gaussian, CP2K, GAMESS, MOPAC, NWChem, Psi4, PySCF, Quantum ESPRESSO, VASP and xTB; job lists save as SQLite .pmejdb or legacy .pmejbs and export to CSV and reopen by drag and drop. Runs on this machine too, with no SSH; chains jobs with each scheduler's own dependency flag; and can hold a job until a chosen time. Installing paramiko adds a backend that keeps one SSH session open and can log in with a password. Optional cryptography adds authenticated Job Server destinations on localhost, private LANs or Tailscale."
+PLUGIN_DESCRIPTION = "Submit calculations to remote hosts over SSH or run them on this machine, track the queue and fetch the results."
 PLUGIN_CATEGORY = "Utility"
 PLUGIN_TAGS = ["Utility"]
 # The default OpenSSH backend needs nothing beyond the host app, so nothing
@@ -273,16 +273,27 @@ def _notify_finished(job_id: str, state: str) -> None:
         logging.debug("Job Manager: could not post to the chat webhook", exc_info=True)
 
 
-def _install_status_widget(service) -> None:
-    """Put the job counter in the host's status bar, once."""
+def _install_status_widget(service=None, store: Optional[Any] = None) -> None:
+    """Put the job counter in the host's status bar, once.
+
+    With only a ``store`` it shows that nothing is running, and picks up the
+    service when something builds one: an idle launch still builds none.
+    """
     global _status_widget
-    if _status_widget is not None or _context is None:
+    if _context is None:
         return
     try:
+        if _status_widget is not None:
+            if service is not None:
+                _status_widget.attach(service)
+            return
         from .status_widget import install
 
         _status_widget = install(
-            _context.get_main_window(), service, on_click=lambda: show_monitor(_context)
+            _context.get_main_window(),
+            service,
+            on_click=lambda: show_monitor(_context),
+            store=store,
         )
     except Exception:
         # A missing status bar, or a host that lays its own out differently, is
@@ -677,6 +688,8 @@ def initialize(context) -> None:
     # already built rather than making a second one.
     _resume_api(store)
     _resume_web(store)
+    if _service is None and store is not None:
+        _install_status_widget(store=store)
     if reopen_monitor:
         # The standalone window the user had open was closed to take over;
         # bring the monitor back here rather than making it vanish.
