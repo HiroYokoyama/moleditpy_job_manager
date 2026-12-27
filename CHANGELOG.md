@@ -6,6 +6,15 @@ are those of the GitHub releases.
 Bugs that produced wrong results without any visible error are marked
 **Wrong results**, with the versions they affected and what to redo.
 
+## 3.24.9 — 2026-12-27
+
+### Changed
+
+- The job counter in MoleditPy's status bar stays visible with no active job,
+  as a grey **Jobs: none**; clicking it opens the monitor. **Settings...**
+  still hides it.
+- The description in the Plugin Installer is shorter.
+
 ## 3.24.8 — 2026-12-26
 
 ### Fixed
